@@ -23,6 +23,7 @@ import { useFocusTrap } from '../../../lib/useFocusTrap';
 import { useBodyScrollLock } from '../../../lib/useBodyScrollLock';
 import { prettifyDescription } from '../../../lib/prettifyDescription';
 import { MerchantLogo } from '../../../components/MerchantLogo';
+import { supportsPlaid } from '../../../lib/bankCoverage';
 
 // ── Supported currencies ──────────────────────────────────────────────────────
 const CURRENCIES = [
@@ -246,7 +247,7 @@ export default function TransactionsPage() {
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
   const [form, setForm] = useState({
-    type: 'expense', direction: 'outflow', category: 'food', amount: '', description: '', currency: 'USD',
+    type: 'expense', direction: 'outflow', category: 'food', amount: '', description: '', currency: preferredCurrency,
     date: localToday(),
     tags: '', notes: '',
     // 2026-06-08: explicit recurring frequency picker (founder report:
@@ -280,11 +281,14 @@ export default function TransactionsPage() {
       .catch(() => setAssetOptions([]));
   }, []);
   const [formError, setFormError] = useState<string | null>(null);
+  const [currencyEdited, setCurrencyEdited] = useState(false);
 
-  // Sync form currency with user's preferred currency on first load
+  // Hydrate an untouched add form, never a user's selection or an edit.
   useEffect(() => {
-    if (preferredCurrency) setForm(f => ({ ...f, currency: preferredCurrency }));
-  }, [preferredCurrency]);
+    if (preferredCurrency && !editTx && !currencyEdited) {
+      setForm(f => ({ ...f, currency: preferredCurrency }));
+    }
+  }, [preferredCurrency, editTx, currencyEdited]);
 
   const { toast } = useToast();
   const { user } = useAuth();
@@ -637,6 +641,7 @@ export default function TransactionsPage() {
   };
 
   const openAdd = () => {
+    setCurrencyEdited(false);
     setEditTx(null);
     setForm({ type: 'expense', direction: 'outflow', category: 'food', amount: '', description: '', currency: preferredCurrency || 'USD', date: localToday(), tags: '', notes: '', frequency: 'monthly', assetId: '', businessId: '', recurring: false });
     // BUG FIX: clear any stale validation error from a previous (failed) save
@@ -646,6 +651,7 @@ export default function TransactionsPage() {
   };
 
   const openEdit = (tx: Tx) => {
+    setCurrencyEdited(true);
     setEditTx(tx);
     const txDate = localDateKey(tx.timestamp);
     setForm({ type: tx.type, direction: tx.direction || (tx.type === 'income' ? 'inflow' : tx.type === 'transfer' ? 'neutral' : 'outflow'), category: tx.category, amount: String(tx.amount), description: tx.description, currency: tx.currency || preferredCurrency || 'USD', date: txDate, tags: tx.tags || '', notes: tx.notes || '', frequency: (tx as Tx & { frequency?: string }).frequency || 'monthly', assetId: tx.assetId ? String(tx.assetId) : '', businessId: tx.businessId ? String(tx.businessId) : '', recurring: false });
@@ -1093,7 +1099,7 @@ export default function TransactionsPage() {
 
       {exportError && <div className="mb-4 bg-red-50 text-red-700 text-sm px-4 py-2 rounded-lg">{exportError}</div>}
 
-      <div className={`mb-4 rounded-2xl border p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between ${
+      {(supportsPlaid(user?.country) || hasLinkedPlaidTransactions) ? <div className={`mb-4 rounded-2xl border p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between ${
         plaidSyncAccess ? 'bg-[#F7FBF7] border-green-200' : 'bg-amber-50 border-amber-200'
       }`}>
         <div>
@@ -1131,6 +1137,8 @@ export default function TransactionsPage() {
           )}
         </div>
       </div>
+
+      : <p className="mb-4 text-sm text-gray-600">{t('countryManualLedgerBody')} <Link href="/dashboard/import" className="text-primary underline">{t('countryStatementImportAction')}</Link></p>}
 
       {/*
         Summary cards.
@@ -2074,7 +2082,8 @@ export default function TransactionsPage() {
                 </div>
                 <div className="col-span-2">
                   <label htmlFor="txnFieldCurrency" className="block text-sm font-medium text-gray-700 mb-1">{t('txnFieldCurrency')}</label>
-                  <select id="txnFieldCurrency" value={form.currency} onChange={e => setForm({ ...form, currency: e.target.value })} className="w-full border rounded-lg px-3 py-2 text-gray-900 text-sm">
+                  <select id="txnFieldCurrency" value={form.currency} onChange={e => { setCurrencyEdited(true); setForm({ ...form, currency: e.target.value }); }} className="w-full border rounded-lg px-3 py-2 text-gray-900 text-sm">
+                    {!CURRENCIES.includes(form.currency) && <option value={form.currency}>{form.currency}</option>}
                     {CURRENCIES.map(c => (
                       <option key={c} value={c}>{CURRENCY_SYMBOLS[c] || ''} {c} — {CURRENCY_NAMES[c]}</option>
                     ))}

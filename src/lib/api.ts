@@ -3,6 +3,8 @@
 // so Set-Cookie survives, while `/api/*` and `/admin/*` are forwarded by
 // Next rewrites. This keeps auth httpOnly-cookie based and avoids leaking
 // bearer/refresh tokens into browser storage.
+import { t } from './i18n';
+
 const API_URL = '';
 
 // ── Timeout Constants ──────────────────────────────────────────────────────
@@ -352,6 +354,9 @@ async function extractErrorMessage(res: Response, fallback: string): Promise<str
   if (!text) return buildMessage(fallback);
   try {
     const json = JSON.parse(text);
+    const code = json.code || json.error;
+    if (code === 'country_required') return t('countryBankRequiredError');
+    if (code === 'bank_linking_unavailable') return t('countryBankUnavailableError');
     return buildMessage(json.error || json.message || fallback);
   } catch {
     // Never show raw server text to users — could contain stack traces or internal paths
@@ -702,9 +707,10 @@ export async function apiFetch(endpoint: string, options: RequestInit = {}, time
 // ── Multipart upload helper ──────────────────────────────────────────────────
 // Sends a file as multipart/form-data (no Content-Type header — browser sets it
 // with the correct boundary).
-export async function apiUpload(endpoint: string, file: File, fieldName = 'file') {
+export async function apiUpload(endpoint: string, file: File, fieldName = 'file', fields: Record<string, string> = {}) {
   const formData = new FormData();
   formData.append(fieldName, file);
+  for (const [name, value] of Object.entries(fields)) formData.append(name, value);
 
   // BUG FIX: include CSRF token so upload endpoints are protected consistently
   // First-nav bootstrap: materialize the cookie if this is the first write.
@@ -2442,10 +2448,10 @@ export const api = {
     }, IMPORT_TIMEOUT),
 
   // Import (Monarch Money — Balances or Transactions CSV)
-  monarchPreview: (file: File) =>
-    apiUpload('/api/import/monarch/preview', file),
-  statementPreview: (file: File) =>
-    apiUpload('/api/import/statement/preview', file),
+  monarchPreview: (file: File, currency?: string) =>
+    apiUpload('/api/import/monarch/preview', file, 'file', currency ? { currencyCode: currency } : {}),
+  statementPreview: (file: File, currency?: string) =>
+    apiUpload('/api/import/statement/preview', file, 'file', currency ? { currencyCode: currency } : {}),
   monarchExecute: (payload: Record<string, unknown>) =>
     apiFetch('/api/import/monarch/execute', { method: 'POST', body: JSON.stringify(payload) }, IMPORT_TIMEOUT),
 
@@ -2482,7 +2488,7 @@ export const api = {
 
     let failedChunks = 0;
     for (const chunk of chunks) {
-      const chunkPayload = { format: 'transactions', transactions: chunk };
+      const chunkPayload = { ...payload, format: 'transactions', transactions: chunk };
       try {
         // BUG FIX: guard against null response body (e.g. 204 No Content)
         const data = await apiFetch('/api/import/monarch/execute', {

@@ -13,6 +13,7 @@ import { useRef, useState } from 'react';
 import { api } from '../../../lib/api';
 import { useI18n } from '../../../lib/i18n';
 import { useCurrency } from '../../../lib/useCurrency';
+import Link from 'next/link';
 import { FileSpreadsheet, Upload } from 'lucide-react';
 
 const MAX_ROWS = 500; // per-import cap (backend bulk endpoint allows more)
@@ -301,9 +302,10 @@ export default function GenericCsvImport({ onImported }: { onImported?: () => vo
     <div className="bg-white rounded-2xl border border-gray-200 p-6">
       <div className="flex items-center gap-3 mb-1">
         <FileSpreadsheet className="w-5 h-5 text-primary" />
-        <h2 className="font-bold text-gray-900">Import a bank or payment-app CSV</h2>
+        <h2 className="font-bold text-gray-900">{t('countryCsvImportTitle')}</h2>
       </div>
-      <p className="text-sm text-gray-500 mb-4">Works with exports from banks, brokerages, UPI/payment apps, Monarch, Mint, and similar services. Map the columns and review rows before saving.</p>
+      <p className="text-sm text-gray-500 mb-4">{t('countryCsvImportBody')}</p>
+      <p className="text-sm text-gray-700 mb-4">{tFmt('countryImportCurrencyFmt', [preferredCurrency])} <Link href="/dashboard/profile" className="underline">{t('countryChangePreferredCurrency')}</Link></p>
 
       {error && <p className="text-sm text-red-600 mb-3" role="alert">{error}</p>}
 

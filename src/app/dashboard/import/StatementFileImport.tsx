@@ -4,12 +4,14 @@ import { useRef, useState } from 'react';
 import { FileUp, ShieldCheck } from 'lucide-react';
 import { api } from '../../../lib/api';
 import { useCurrency } from '../../../lib/useCurrency';
+import { useI18n } from '../../../lib/i18n';
 
 type PreviewRow = {
   date: string;
   description: string;
   amount: number;
   type: 'income' | 'expense';
+  currency?: string;
   externalId?: string;
   selected: boolean;
 };
@@ -17,7 +19,8 @@ type PreviewRow = {
 const ACCEPT = '.ofx,.qfx,.mt940,.sta,.xml,.camt,.camt053,.pdf';
 
 export default function StatementFileImport({ onImported }: { onImported?: () => void }) {
-  const { currency } = useCurrency();
+  const { currency, locale } = useCurrency();
+  const { t, tFmt } = useI18n();
   const input = useRef<HTMLInputElement>(null);
   const [rows, setRows] = useState<PreviewRow[]>([]);
   const [format, setFormat] = useState('');
@@ -28,7 +31,7 @@ export default function StatementFileImport({ onImported }: { onImported?: () =>
   const preview = async (file: File) => {
     setBusy(true); setError(''); setResult('');
     try {
-      const data = await api.statementPreview(file);
+      const data = await api.statementPreview(file, currency);
       setFormat(String(data?.format || '').toUpperCase());
       setRows(((data?.transactions || []) as Omit<PreviewRow, 'selected'>[]).map(r => ({ ...r, selected: true })));
     } catch (e) {
@@ -47,7 +50,7 @@ export default function StatementFileImport({ onImported }: { onImported?: () =>
         direction: r.type === 'income' ? 'inflow' : 'outflow',
         category: r.type === 'income' ? 'income' : 'other',
         description: r.description.slice(0, 500),
-        currency: currency || 'USD',
+        currency: r.currency || currency || 'USD',
         externalId: r.externalId || undefined,
       })));
       const imported = Number(res?.imported || 0);
@@ -64,11 +67,12 @@ export default function StatementFileImport({ onImported }: { onImported?: () =>
       <div className="flex items-start gap-3">
         <FileUp className="w-5 h-5 text-primary mt-0.5" />
         <div>
-          <h2 className="font-bold text-gray-900">Import a bank or payment-app statement</h2>
+          <h2 className="font-bold text-gray-900">{t('countryStatementImportTitle')}</h2>
           <p className="text-sm text-gray-500 mt-1">OFX, QFX, MT940, CAMT.053/XML, or a text-based PDF. You review every detected row before anything is saved.</p>
         </div>
       </div>
 
+      <p className="mt-3 text-sm text-gray-700">{tFmt('countryImportCurrencyFmt', [currency])}</p>
       {error && <p className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700" role="alert">{error}</p>}
       {result && <p className="mt-4 rounded-lg border border-green-200 bg-green-50 p-3 text-sm text-green-800">{result}</p>}
 
@@ -95,7 +99,7 @@ export default function StatementFileImport({ onImported }: { onImported?: () =>
                   <td className="p-2"><input type="checkbox" checked={r.selected} onChange={e => setRows(prev => prev.map((x, j) => j === i ? { ...x, selected: e.target.checked } : x))} aria-label={`Import ${r.description}`} /></td>
                   <td className="p-2 whitespace-nowrap">{r.date}</td>
                   <td className="p-2 max-w-xs truncate">{r.description}</td>
-                  <td className={`p-2 text-end tabular-nums ${r.type === 'income' ? 'text-emerald-700' : 'text-gray-900'}`}>{r.type === 'income' ? '+' : '−'}{Number(r.amount).toFixed(2)}</td>
+                  <td className={`p-2 text-end tabular-nums ${r.type === 'income' ? 'text-emerald-700' : 'text-gray-900'}`}>{r.type === 'income' ? '+' : '−'}{new Intl.NumberFormat(locale, { style: 'currency', currency: r.currency || currency || 'USD', currencyDisplay: 'code' }).format(Number(r.amount))}</td>
                 </tr>
               ))}</tbody>
             </table>

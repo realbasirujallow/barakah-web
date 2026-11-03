@@ -18,6 +18,7 @@ import { trackFirstAccountLink, trackOnce } from '../../../lib/analytics';
 import { PageHeader } from '../../../components/dashboard/PageHeader';
 import GenericCsvImport from './GenericCsvImport';
 import StatementFileImport from './StatementFileImport';
+import { bankCountryForLink, normalizeBankCountry, PLAID_COUNTRY_CODES, supportsPlaid } from '../../../lib/bankCoverage';
 import { useI18n, t as tStandalone } from '../../../lib/i18n';
 import { useToast } from '../../../lib/toast';
 
@@ -66,6 +67,7 @@ interface SuggestedMatch {
 }
 
 interface PreviewAccount {
+  currency?: string;
   accountName: string;
   latestBalance: number;
   latestDate: string;
@@ -80,6 +82,7 @@ interface PreviewAccount {
 }
 
 interface PreviewTransaction {
+  currency?: string;
   date: string;
   merchant: string;
   category: string;
@@ -89,19 +92,15 @@ interface PreviewTransaction {
   skip: boolean;
 }
 
+interface PreviewBalanceRow {
+  date: string;
+  account: string;
+  balance: number;
+  currency?: string;
+}
+
 type CsvFormat = 'balances' | 'transactions';
 
-const PLAID_COUNTRIES = new Set([
-  'US', 'USA', 'UNITED STATES', 'UNITED STATES OF AMERICA',
-  'CA', 'CAN', 'CANADA', 'GB', 'GBR', 'UK', 'UNITED KINGDOM',
-  'AT', 'BE', 'DK', 'EE', 'FI', 'FR', 'DE', 'IE', 'IT', 'LV', 'LT',
-  'NL', 'NO', 'PL', 'PT', 'ES', 'SE',
-]);
-
-function supportsPlaid(rawCountry?: string | null) {
-  const country = String(rawCountry || '').trim().toUpperCase();
-  return !country || PLAID_COUNTRIES.has(country);
-}
 type Step = 'upload' | 'preview' | 'done';
 
 interface PlaidAccount {
@@ -189,11 +188,12 @@ function formatPlaidBalance(value: number | null | undefined, currencyCode = 'US
 }
 
 function ImportPageInner() {
-  const { fmt, locale: dateLocale } = useCurrency();
+  const { fmt, currency: preferredCurrency, locale: dateLocale } = useCurrency();
   const { t, tFmt } = useI18n();
   const { toast } = useToast();
   const { user } = useAuth();
-  const country = String(user?.country || '').trim();
+  const [selectedBankCountry, setSelectedBankCountry] = useState('');
+  const country = String(user?.country || '').trim() || selectedBankCountry;
   const plaidAvailable = supportsPlaid(country);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -203,6 +203,7 @@ function ImportPageInner() {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
   const [accounts, setAccounts] = useState<PreviewAccount[]>([]);
+  const [balanceRows, setBalanceRows] = useState<PreviewBalanceRow[]>([]);
   const [existingAssets, setExistingAssets] = useState<ExistingAccount[]>([]);
   const [existingDebts, setExistingDebts] = useState<ExistingAccount[]>([]);
   const [meta, setMeta] = useState({ totalAccounts: 0, totalRecords: 0 });
@@ -355,7 +356,7 @@ function ImportPageInner() {
     setPlaidMessage('');
     try {
       let countryHint: string | undefined;
-      const storedCountry = (user?.country ?? '').trim().toUpperCase();
+      const storedCountry = country.toUpperCase();
       if (!storedCountry) {
         const picked = await promptForCountry();
         if (!picked) {
@@ -364,7 +365,7 @@ function ImportPageInner() {
         }
         countryHint = picked;
       }
-      const data = await api.plaidCreateLinkToken(countryHint);
+      const data = await api.plaidCreateLinkToken(bankCountryForLink(countryHint || storedCountry));
       if (data?.linkToken) {
         savePendingPlaidLinkToken(data.linkToken);
         setPlaidLinkToken(data.linkToken);
@@ -382,7 +383,7 @@ function ImportPageInner() {
 
   function promptForCountry(): Promise<string | null> {
     return new Promise((resolve) => {
-      const supported = 'US, CA, GB, FR, IE, ES, NL, DE, IT, PT, BE, DK, NO, SE, EE, LT, LV, PL, AU';
+      const supported = PLAID_COUNTRY_CODES.join(', ');
       const answer = window.prompt(
         tStandalone('importCountryPromptFmt').replace('{0}', supported),
         '',
@@ -538,7 +539,7 @@ function ImportPageInner() {
     setError('');
     setUploading(true);
     try {
-      const data = await api.monarchPreview(file);
+      const data = await api.monarchPreview(file, preferredCurrency);
       if (data?.error) { setError(data.error); setUploading(false); return; }
 
       const format: CsvFormat = data.format === 'transactions' ? 'transactions' : 'balances';
@@ -576,6 +577,7 @@ function ImportPageInner() {
           existingId: a.suggestedMatch?.id ?? null,
         }));
         setAccounts(parsed);
+        setBalanceRows(Array.isArray(data.balanceRows) ? data.balanceRows : []);
         setMeta({ totalAccounts: data.totalAccounts, totalRecords: data.totalRecords });
         setDeltaStats({
           derivedTransactionCount: data.derivedTransactionCount || 0,
@@ -611,20 +613,25 @@ function ImportPageInner() {
       if (csvFormat === 'transactions') {
         payload = {
           format: 'transactions',
+          currency: preferredCurrency,
           transactions: transactions.map(t => ({
             date: t.date, merchant: t.merchant, category: t.category,
             account: t.account, amount: t.amount, notes: t.notes, skip: t.skip,
+            currency: t.currency || preferredCurrency,
           })),
         };
       } else {
         payload = {
           format: 'balances',
+          currency: preferredCurrency,
           accounts: accounts.map(a => ({
             accountName: a.accountName, type: a.type, isDebt: a.isDebt,
             latestBalance: a.latestBalance, skip: a.skip,
             action: a.action, existingId: a.existingId,
+            currency: a.currency || preferredCurrency,
           })),
           generateTransactions,
+          balanceRows: balanceRows.map(row => ({ ...row, currency: row.currency || preferredCurrency })),
         };
       }
       const data = await api.monarchExecuteChunked(payload);
@@ -647,6 +654,11 @@ function ImportPageInner() {
   };
 
   const activeCount = accounts.filter(a => !a.skip).length;
+  const transactionCurrencies = new Set(transactions.map(row => row.currency || preferredCurrency));
+  const balanceCurrencies = new Set(accounts.map(row => row.currency || preferredCurrency));
+  const previewTotal = (value: number, currencies: Set<string>) => currencies.size > 1
+    ? t('countryMixedCurrencyTotals')
+    : formatPlaidBalance(value, currencies.values().next().value || preferredCurrency) || '';
   const assetCount  = accounts.filter(a => !a.skip && !a.isDebt).length;
   const debtCount   = accounts.filter(a => !a.skip && a.isDebt).length;
   const updateCount = accounts.filter(a => !a.skip && a.action === 'update').length;
@@ -655,7 +667,7 @@ function ImportPageInner() {
 
   const resetAll = () => {
     setStep('upload'); setCsvFormat('balances');
-    setAccounts([]); setTransactions([]); setResult(null); setError('');
+    setAccounts([]); setBalanceRows([]); setTransactions([]); setResult(null); setError('');
     setGenerateTransactions(false);
     setDeltaStats({ derivedTransactionCount: 0, derivedIncomeCount: 0, derivedExpenseCount: 0, derivedTotalIncome: 0, derivedTotalExpense: 0 });
   };
@@ -667,16 +679,21 @@ function ImportPageInner() {
         subtitle="Connect a supported bank, import a bank or payment-app statement, or add an account manually."
         className="mb-0"
       />
+      <Link href="/dashboard/transactions?add=1" className="inline-flex text-sm font-medium text-primary underline">{t('countryManualTransactionAction')}</Link>
 
-      {!plaidAvailable && (
+      {!country && (
+        <p className="text-sm text-gray-600">{t('countryUnknownHelp')}</p>
+      )}
+      {!plaidAvailable && country && (
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
-          <p className="font-semibold">Automatic bank connection is not available in {country} yet.</p>
-          <p className="mt-1">Import a statement below to get started now. In India, download a CSV, OFX, or text-based PDF from your bank; UPI apps such as Google Pay, PhonePe, and Paytm may also provide activity or statement exports.</p>
+          <p className="font-semibold">{tFmt('countryBankUnavailableFmt', [country])}</p>
+          <p className="mt-1">{t('countryManualStartBody')}</p>
+          {country.toUpperCase() === 'IN' && <p className="mt-1">{t('countryIndiaStatementHint')}</p>}
         </div>
       )}
 
       {/* ── Plaid Bank Linking ──────────────────────────────────────────── */}
-      {plaidAvailable && (
+      {(plaidAvailable || !country || plaidAccounts.length > 0) && (
       <div className="bg-white border border-green-200 rounded-xl p-6">
         <div className="flex items-center justify-between mb-4">
           <div>
@@ -697,7 +714,7 @@ function ImportPageInner() {
                 )}
               </button>
             )}
-            {statusLoading ? (
+            {(plaidAvailable || !country) && (statusLoading ? (
               <button
                 disabled
                 className="bg-gray-200 text-gray-500 px-5 py-2.5 rounded-lg font-semibold text-sm cursor-not-allowed"
@@ -712,6 +729,13 @@ function ImportPageInner() {
               >
                 {plaidLoading ? t('importOpeningPlaid') : t('importLinkBankAccount')}
               </button>
+            ) : !country ? (
+              <button type="button" onClick={async () => {
+                const picked = await promptForCountry();
+                if (picked) setSelectedBankCountry(normalizeBankCountry(picked));
+              }} className="border border-primary text-primary px-5 py-2.5 rounded-lg font-semibold hover:bg-green-50 transition text-sm">
+                {t('countryChooseAction')}
+              </button>
             ) : (
               <Link
                 href="/dashboard/billing"
@@ -719,11 +743,11 @@ function ImportPageInner() {
               >
                 {t('importUpgradeForPlaid')}
               </Link>
-            )}
+            ))}
           </div>
         </div>
 
-        {!statusLoading && !plaidAccess && (
+        {plaidAvailable && !statusLoading && !plaidAccess && (
           <div className="bg-gradient-to-br from-green-50 to-emerald-50 border border-green-200 rounded-xl p-5 mb-4">
             <h3 className="text-lg font-bold text-primary mb-2">{t('importUpgradePromptTitle')}</h3>
             <p className="text-sm text-gray-600 mb-3">
@@ -979,7 +1003,7 @@ function ImportPageInner() {
                   <Stat label={t('importTransactionsLabel')} value={deltaStats.derivedTransactionCount.toLocaleString()} />
                   <Stat label={t('importIncomeLabel')} value={String(deltaStats.derivedIncomeCount)} color="text-green-700" />
                   <Stat label={t('importExpensesLabel')} value={String(deltaStats.derivedExpenseCount)} color="text-red-600" />
-                  <Stat label={t('importNetFlowLabel')} value={fmt(deltaStats.derivedTotalIncome - deltaStats.derivedTotalExpense)} color={deltaStats.derivedTotalIncome >= deltaStats.derivedTotalExpense ? 'text-green-700' : 'text-red-600'} />
+                  <Stat label={t('importNetFlowLabel')} value={previewTotal(deltaStats.derivedTotalIncome - deltaStats.derivedTotalExpense, balanceCurrencies)} color={deltaStats.derivedTotalIncome >= deltaStats.derivedTotalExpense ? 'text-green-700' : 'text-red-600'} />
                 </div>
               )}
             </div>
@@ -1022,7 +1046,7 @@ function ImportPageInner() {
                           <div className="text-xs text-blue-600 mt-0.5">{tFmt('importMergingFmt', [matchedExisting.name, fmt(matchedExisting.value ?? matchedExisting.remainingAmount ?? 0)])}</div>
                         )}
                       </td>
-                      <td className={`p-3 text-right font-mono ${a.isDebt ? 'text-red-600' : 'text-green-700'}`}>{fmt(a.latestBalance)}</td>
+                      <td className={`p-3 text-right font-mono ${a.isDebt ? 'text-red-600' : 'text-green-700'}`}>{formatPlaidBalance(a.latestBalance, a.currency || preferredCurrency)}</td>
                       <td className="p-3">
                         <select value={a.isDebt ? 'debt' : 'asset'} disabled={a.skip} aria-label={t('importColCategory')}
                           onChange={e => { const isDebt = e.target.value === 'debt'; updateAccount(i, { isDebt, type: 'other', action: 'create', existingId: null }); }}
@@ -1076,8 +1100,8 @@ function ImportPageInner() {
             <Stat label={t('importTransactionsLabel')} value={String(txnMeta.totalTransactions)} />
             <Stat label={t('importIncomeLabel')} value={String(txnMeta.incomeCount)} color="text-green-700" />
             <Stat label={t('importExpensesLabel')} value={String(txnMeta.expenseCount)} color="text-red-600" />
-            <Stat label={t('importTotalIncomeLabel')} value={fmt(txnMeta.totalIncome)} color="text-green-700" />
-            <Stat label={t('importTotalExpensesLabel')} value={fmt(txnMeta.totalExpense)} color="text-red-600" />
+            <Stat label={t('importTotalIncomeLabel')} value={previewTotal(txnMeta.totalIncome, transactionCurrencies)} color="text-green-700" />
+            <Stat label={t('importTotalExpensesLabel')} value={previewTotal(txnMeta.totalExpense, transactionCurrencies)} color="text-red-600" />
           </div>
 
           {txnMeta.skippedMalformed > 0 && (
@@ -1117,7 +1141,7 @@ function ImportPageInner() {
                     </td>
                     <td className="p-3 text-gray-600">{txn.category}</td>
                     <td className="p-3 text-gray-500 text-xs truncate max-w-[150px]" title={txn.account}>{txn.account}</td>
-                    <td className={`p-3 text-right font-mono ${txn.amount >= 0 ? 'text-green-700' : 'text-red-600'}`}>{fmt(txn.amount)}</td>
+                    <td className={`p-3 text-right font-mono ${txn.amount >= 0 ? 'text-green-700' : 'text-red-600'}`}>{formatPlaidBalance(txn.amount, txn.currency || preferredCurrency)}</td>
                   </tr>
                 ))}
               </tbody>

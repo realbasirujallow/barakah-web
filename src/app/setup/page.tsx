@@ -26,6 +26,8 @@ import { isSetupComplete, markGuidedSetupComplete } from '../../lib/setup';
 import { hasPaidSyncAccess } from '../../lib/subscription';
 import { validateStripeUrl } from '../../lib/validateUrl';
 import { useI18n } from '../../lib/i18n';
+import { bankCountryForLink, normalizeBankCountry, PLAID_COUNTRY_CODES, supportsPlaid } from '../../lib/bankCoverage';
+import { useCurrency } from '../../lib/useCurrency';
 
 type BillingCycle = 'monthly' | 'yearly';
 
@@ -83,13 +85,17 @@ function SetupPageInner() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user, isLoading, refreshPlan } = useAuth();
+  const { currency } = useCurrency();
+  const [selectedBankCountry, setSelectedBankCountry] = useState('');
+  const country = (user?.country || '').trim() || selectedBankCountry;
+  const plaidAvailable = supportsPlaid(country);
   // 2026-05-19 (audit Bug #20): wire wizard chrome to locale-aware strings.
   const { t, tFmt } = useI18n();
   const stepLabelsI18n = [t('setupStep1'), t('setupStep2'), t('setupStep3')] as const;
 
-  const initialStep = searchParams.get('step') === 'connect' || searchParams.get('checkout') === 'success'
-    ? 1
-    : 0;
+  // Connect is step 0, including ?step=connect and checkout returns.
+  // A checkout query alone never grants access; subscriptionStatus does.
+  const initialStep = 0;
 
   const [step, setStep] = useState(initialStep);
   const [billing, setBilling] = useState<BillingCycle>('monthly');
@@ -250,7 +256,7 @@ function SetupPageInner() {
 
   const handlePlanChoice = async (plan: 'free' | 'plus' | 'family') => {
     if (plan === 'free') {
-      setStep(1);
+      setStep(2);
       return;
     }
 
@@ -312,11 +318,11 @@ function SetupPageInner() {
       // onboarding, but if a legacy account got to /setup without it
       // we still need a country hint to avoid the silent US fallback.
       let countryHint: string | undefined;
-      const storedCountry = (user?.country ?? '').trim().toUpperCase();
+      const storedCountry = country.toUpperCase();
       if (!storedCountry) {
-        const supported = 'US, CA, GB, FR, IE, ES, NL, DE, IT, PT, BE, DK, NO, SE, EE, LT, LV, PL, AU';
+        const supported = PLAID_COUNTRY_CODES.join(', ');
         const answer = window.prompt(
-          `Plaid needs to know your country to show the right bank list.\n\nEnter your two-letter country code (ISO-3166 alpha-2).\n\nSupported: ${supported}\n\nExample: GB for the United Kingdom, DE for Germany.`,
+          tFmt('importCountryPromptFmt', [supported]),
           '',
         );
         if (answer === null) {
@@ -325,13 +331,13 @@ function SetupPageInner() {
         }
         const cleaned = answer.trim().toUpperCase();
         if (!/^[A-Z]{2}$/.test(cleaned)) {
-          setError('Please enter a valid two-letter country code (e.g. GB, US, DE).');
+          setError(t('importInvalidCountry'));
           setPlaidLoading(false);
           return;
         }
         countryHint = cleaned;
       }
-      const data = await api.plaidCreateLinkToken(countryHint);
+      const data = await api.plaidCreateLinkToken(bankCountryForLink(countryHint || storedCountry));
       if (data?.linkToken) {
         savePendingPlaidLinkToken(data.linkToken as string);
         setPlaidLinkToken(data.linkToken as string);
@@ -345,6 +351,18 @@ function SetupPageInner() {
     } finally {
       setPlaidLoading(false);
     }
+  };
+
+  const chooseBankCountry = () => {
+    const answer = window.prompt(tFmt('importCountryPromptFmt', [PLAID_COUNTRY_CODES.join(', ')]), '');
+    if (answer === null) return;
+    const cleaned = normalizeBankCountry(answer);
+    if (!/^[A-Z]{2}$/.test(cleaned)) {
+      setError(t('importInvalidCountry'));
+      return;
+    }
+    setError('');
+    setSelectedBankCountry(cleaned);
   };
 
   const finishSetup = async (href: string, options?: { skipped?: boolean; skipFromStep?: string }) => {
@@ -575,19 +593,19 @@ function SetupPageInner() {
               <div className="grid gap-8 lg:grid-cols-[1.15fr_0.85fr]">
                 <div className="rounded-3xl border border-green-100 bg-[#F9FCF9] p-6">
                   <p className="text-sm font-semibold text-[#1B5E20]">{t('setupStep1')}</p>
-                  <h2 className="text-3xl font-bold text-gray-900 mt-1">{t('setupConnectHeading')}</h2>
+                  <h2 className="text-3xl font-bold text-gray-900 mt-1">{plaidAvailable ? t('setupConnectHeading') : t('countrySetupHeading')}</h2>
                   <p className="text-gray-600 mt-3 max-w-xl">
-                    {t('setupConnectIntro')}
+                    {t(plaidAvailable ? 'countrySetupSupportedIntro' : 'countrySetupManualIntro')}
                   </p>
-                  {user?.country && !['US','USA','UNITED STATES','UNITED STATES OF AMERICA','CA','CAN','CANADA','GB','GBR','UK','UNITED KINGDOM','AT','BE','DK','EE','FI','FR','DE','IE','IT','LV','LT','NL','NO','PL','PT','ES','SE'].includes(String(user.country).trim().toUpperCase()) && (
+                  {country && !plaidAvailable && (
                     <div className="mt-5 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
-                      <p className="font-semibold">Use a statement from your bank or payment app</p>
-                      <p className="mt-1">Automatic bank connection is not available in your country yet. Import CSV, OFX, QFX, MT940, CAMT.053/XML, or a text-based PDF instead.</p>
-                      {String(user.country).toUpperCase() === 'IN' && <p className="mt-1">For India, export activity from your bank or from Google Pay, PhonePe, or Paytm when the app offers it.</p>}
+                      <p className="font-semibold">{t('countryStatementStartTitle')}</p>
+                      <p className="mt-1">{t('countryStatementUnavailableBody')}</p>
+                      {String(user.country).toUpperCase() === 'IN' && <p className="mt-1">{t('countryIndiaStatementHint')}</p>}
                     </div>
                   )}
 
-                  <div className="grid gap-3 sm:grid-cols-3 mt-6">
+                  {(plaidAvailable || !country) && <div className="grid gap-3 sm:grid-cols-3 mt-6">
                     <div className="rounded-2xl bg-white border border-green-100 px-4 py-4">
                       <p className="text-sm font-semibold text-gray-900">{t('setupReadOnly')}</p>
                       <p className="text-xs text-gray-500 mt-1">{t('setupReadOnlyBody')}</p>
@@ -600,7 +618,7 @@ function SetupPageInner() {
                       <p className="text-sm font-semibold text-gray-900">{t('setupFlexibleLater')}</p>
                       <p className="text-xs text-gray-500 mt-1">{t('setupFlexibleLaterBody')}</p>
                     </div>
-                  </div>
+                  </div>}
 
                   {plaidMessage && (
                     <div className="mt-6 rounded-2xl border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800">
@@ -609,7 +627,7 @@ function SetupPageInner() {
                   )}
 
                   <div className="mt-6 flex flex-wrap gap-3">
-                    {statusLoading ? (
+                    {(plaidAvailable || !country) && (statusLoading ? (
                       <button
                         disabled
                         className="rounded-2xl bg-gray-200 px-5 py-3 text-sm font-semibold text-gray-500 cursor-not-allowed"
@@ -624,6 +642,10 @@ function SetupPageInner() {
                       >
                         {plaidLoading ? t('setupOpeningPlaid') : t('setupConnectPlaid')}
                       </button>
+                    ) : !country ? (
+                      <button type="button" onClick={chooseBankCountry} className="rounded-2xl border border-[#1B5E20] px-5 py-3 text-sm font-semibold text-[#1B5E20] hover:bg-green-50">
+                        {t('countryChooseAction')}
+                      </button>
                     ) : (
                       <button
                         onClick={() => setStep(1)}
@@ -631,7 +653,7 @@ function SetupPageInner() {
                       >
                         {t('setupUpgradeToConnect')}
                       </button>
-                    )}
+                    ))}
                     <button
                       onClick={() => setStep(2)}
                       className="rounded-2xl border border-gray-200 px-5 py-3 text-sm font-semibold text-gray-700 hover:bg-gray-50"
@@ -640,13 +662,13 @@ function SetupPageInner() {
                     </button>
                   </div>
 
-                  {!statusLoading && !plaidAccess && (
+                  {plaidAvailable && !statusLoading && !plaidAccess && (
                     <div className="mt-6 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                       {t('setupBankSyncUpgradeNote')}
                     </div>
                   )}
 
-                  {plaidAccess && currentPlan === 'family' && status?.status === 'trialing' && (
+                  {plaidAvailable && plaidAccess && currentPlan === 'family' && status?.status === 'trialing' && (
                     <div className="mt-6 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
                       {t('setupTrialSyncNote')}
                     </div>
@@ -655,14 +677,16 @@ function SetupPageInner() {
                   <div className="mt-6 border-t border-green-100 pt-5">
                     <p className="text-sm font-semibold text-gray-900">{t('setupManualStartTitle')}</p>
                     <p className="mt-1 text-xs leading-5 text-gray-500">{t('setupManualStartDesc')}</p>
+                    <p className="mt-2 text-sm text-gray-700">{tFmt('countryTransactionCurrencyFmt', [user.preferredCurrency || currency])} <Link href="/onboarding/locale-confirm" className="underline">{t('countryChangeCurrency')}</Link></p>
+                    {!country && <p className="mt-2 text-sm text-gray-600">{t('countryUnknownHelp')}</p>}
                     <div className="mt-4 grid gap-3 sm:grid-cols-2">
                       <button
                         type="button"
                         onClick={() => finishSetup('/dashboard/import')}
                         className="rounded-xl border border-green-200 bg-[#F7FAF7] px-4 py-3 text-left transition hover:border-[#1B5E20] hover:bg-green-50"
                       >
-                        <span className="block text-sm font-semibold text-[#1B5E20]">Import a bank or payment-app statement</span>
-                        <span className="mt-1 block text-xs leading-5 text-gray-600">CSV, OFX, QFX, MT940, CAMT.053/XML, or a text-based PDF. Review rows before saving.</span>
+                        <span className="block text-sm font-semibold text-[#1B5E20]">{t('countryStatementImportTitle')}</span>
+                        <span className="mt-1 block text-xs leading-5 text-gray-600">{t('countryStatementFormatsBody')}</span>
                       </button>
                       <button
                         type="button"
