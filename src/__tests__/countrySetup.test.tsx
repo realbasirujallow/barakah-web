@@ -29,6 +29,17 @@ vi.mock('../lib/api', () => ({ api: {
 beforeEach(() => { mocks.query = ''; mocks.status = 'active'; window.history.replaceState({}, '', '/setup'); vi.stubGlobal('localStorage', { getItem: vi.fn(), setItem: vi.fn(), removeItem: vi.fn() }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); mocks.token.mockClear(); mocks.push.mockClear(); });
 describe('country-aware setup', () => {
+  it('allows an explicit supported bank country without changing residence or currency', async () => {
+    mocks.user.country = 'IN';
+    mocks.token.mockResolvedValue({ linkToken: 'test-token' });
+    vi.spyOn(window, 'prompt').mockReturnValue('US');
+    render(<SetupPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose country to check bank availability' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'setupConnectPlaid' }));
+    expect(mocks.token).toHaveBeenCalledWith('US');
+    expect(mocks.user.country).toBe('IN');
+    expect(mocks.user.preferredCurrency).toBe('GBP');
+  });
   it.each(['GB', 'PK'])('checks unknown Free country %s before offering bank upgrade without changing profile', async selected => {
     mocks.user.country = ''; mocks.status = 'inactive';
     vi.spyOn(window, 'prompt').mockReturnValue(selected);

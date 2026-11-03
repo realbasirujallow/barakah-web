@@ -193,7 +193,7 @@ function ImportPageInner() {
   const { toast } = useToast();
   const { user } = useAuth();
   const [selectedBankCountry, setSelectedBankCountry] = useState('');
-  const country = String(user?.country || '').trim() || selectedBankCountry;
+  const country = selectedBankCountry || String(user?.country || '').trim();
   const plaidAvailable = supportsPlaid(country);
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -688,6 +688,7 @@ function ImportPageInner() {
         <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-900">
           <p className="font-semibold">{tFmt('countryBankUnavailableFmt', [country])}</p>
           <p className="mt-1">{t('countryManualStartBody')}</p>
+          <button type="button" onClick={async () => { const picked = await promptForCountry(); if (picked) setSelectedBankCountry(normalizeBankCountry(picked)); }} className="mt-3 underline">{t('countryChooseAction')}</button>
           {country.toUpperCase() === 'IN' && <p className="mt-1">{t('countryIndiaStatementHint')}</p>}
         </div>
       )}

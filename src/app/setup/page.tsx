@@ -87,7 +87,7 @@ function SetupPageInner() {
   const { user, isLoading, refreshPlan } = useAuth();
   const { currency } = useCurrency();
   const [selectedBankCountry, setSelectedBankCountry] = useState('');
-  const country = (user?.country || '').trim() || selectedBankCountry;
+  const country = selectedBankCountry || (user?.country || '').trim();
   const plaidAvailable = supportsPlaid(country);
   // 2026-05-19 (audit Bug #20): wire wizard chrome to locale-aware strings.
   const { t, tFmt } = useI18n();
@@ -601,6 +601,7 @@ function SetupPageInner() {
                     <div className="mt-5 rounded-2xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
                       <p className="font-semibold">{t('countryStatementStartTitle')}</p>
                       <p className="mt-1">{t('countryStatementUnavailableBody')}</p>
+                      <button type="button" onClick={chooseBankCountry} className="mt-3 underline">{t('countryChooseAction')}</button>
                       {String(user.country).toUpperCase() === 'IN' && <p className="mt-1">{t('countryIndiaStatementHint')}</p>}
                     </div>
                   )}

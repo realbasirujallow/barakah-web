@@ -33,6 +33,17 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); mocks.token.mockClear(); });
 
 describe('country-aware import', () => {
+  it('uses an explicitly selected foreign bank country without changing residence', async () => {
+    mocks.country = 'IN';
+    mocks.token.mockResolvedValue({ linkToken: 'test-token' });
+    vi.spyOn(window, 'prompt').mockReturnValue('GB');
+    render(<ImportPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose country to check bank availability' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'importLinkBankAccount' }));
+    const { waitFor } = await import('@testing-library/react');
+    await waitFor(() => expect(mocks.token).toHaveBeenCalledWith('GB'));
+    expect(mocks.country).toBe('IN');
+  });
   it.each(['GB', 'PK'])('checks unknown Free country %s before showing bank upgrade', async selected => {
     mocks.country = ''; mocks.plan = 'free';
     vi.spyOn(window, 'prompt').mockReturnValue(selected);
