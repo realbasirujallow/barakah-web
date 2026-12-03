@@ -7,6 +7,7 @@ interface Audit {
   status: string; running?: boolean; checkedAt?: number; checked?: number;
   failed?: number; notConfigured?: number; partial?: boolean; scope?: string;
   providerProblems?: string[];
+  historicalPayersVerified?: number;
   findings: {userId: number; provider: string; kind: string; localPlan?: string; providerPlan?: string; providerStatus?: string}[];
 }
 export function BillingProviderAudit() {
@@ -39,6 +40,7 @@ export function BillingProviderAudit() {
     {error && <p role="alert" className="text-red-700 mt-2">{error}</p>}
     {report && <><p className="text-sm mt-2">{report.status.replaceAll('_', ' ')}{report.checkedAt ? ` · ${new Date(report.checkedAt).toLocaleString()}` : ''}</p>
       <p className="text-sm text-gray-600">Checked {report.checked ?? 0} · Failed {report.failed ?? 0} · Not checked {report.notConfigured ?? 0}{report.partial ? ' · Partial coverage' : ''}</p>
+      {report.historicalPayersVerified !== undefined && <p className="text-sm text-gray-600">Historical paid accounts verified: {report.historicalPayersVerified} · Not a current subscriber count</p>}
       {report.providerProblems?.map(problem => <p key={problem} role="status" className="text-sm text-amber-800 mt-2">{problem}</p>)}
       <p className="text-xs text-gray-500 mt-1">{report.scope || 'Daily comparison of provider subscriptions and local access. No subscription or access changes.'}</p>
       {report.findings.length > 0 && <div className="overflow-x-auto mt-3"><table className="w-full text-sm text-left"><thead><tr><th className="p-2">User ID</th><th>Provider</th><th>Finding</th><th>Local / provider plan</th></tr></thead><tbody>{report.findings.map((f, i) => <tr key={`${f.userId}-${f.provider}-${i}`} className="border-t"><td className="p-2">{f.userId}</td><td>{f.provider}</td><td>{f.kind.replaceAll('_', ' ')}</td><td>{f.localPlan ?? '-'} / {f.providerPlan ?? '-'}</td></tr>)}</tbody></table></div>}
