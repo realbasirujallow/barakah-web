@@ -14,8 +14,10 @@ import { useBodyScrollLock } from '../../../lib/useBodyScrollLock';
 import { PageHeader } from '../../../components/dashboard/PageHeader';
 import { useI18n } from '../../../lib/i18n';
 import { convertInvestmentAmount as convertToUserCurrency, normalizeInvestmentAmounts, type InvestmentFxRates } from '../../../lib/investmentCurrency';
+import { verifiedHalalState } from '../../../lib/investmentTrust';
 
 interface Account {
+  readOnly?: boolean;
   currency?: string;
   id: number;
   name: string;
@@ -30,6 +32,7 @@ interface Account {
 }
 
 interface Holding {
+  screenedAt?: number | null;
   currency?: string;
   id: number;
   symbol: string;
@@ -44,6 +47,8 @@ interface Holding {
 }
 
 interface Portfolio {
+  costBasisCoveragePercent?: number;
+  unassignedHoldings?: Holding[];
   currency?: string;
   totalValue: number;
   totalContributed: number;     // backend: totalContributed (not totalCost)
@@ -218,9 +223,9 @@ export default function InvestmentsPage() {
       // here just hides the overlay — non-blocking.
       api.getInvestmentBenchmarks(
         historyDays === 7 ? '1m' : historyDays === 30 ? '1m' : historyDays === 90 ? '3m' : historyDays === 365 ? '1y' : '6m'
-      ).then((res: { series?: BenchmarkSeries }) => {
+      ).then((res: { series?: BenchmarkSeries | null }) => {
         if (cancelled.current) return;
-        if (res?.series) setBenchmarks(res.series);
+        setBenchmarks(res?.series ?? null);
       }).catch(() => { if (!cancelled.current) setBenchmarks(null); }),
     ]).finally(() => { if (!cancelled.current) setLoading(false); });
   }, [historyDays, t]);
@@ -306,7 +311,11 @@ export default function InvestmentsPage() {
       portfolio = {
         ...normalizeInvestmentAmounts(rawPortfolio, ['totalValue', 'totalContributed', 'totalGainLoss', 'dayGainLoss'], rawPortfolio.currency || 'USD', currency, fxRates),
         currency,
-        accounts: (rawPortfolio.accounts || []).map(account => ({
+        accounts: [...(rawPortfolio.accounts || []), ...(rawPortfolio.unassignedHoldings?.length ? [{
+          id: -1, name: 'Linked investment holdings', accountType: 'investment', institution: '',
+          currency: 'USD', totalValue: 0, totalContributed: 0, totalGainLoss: 0, returnPercentage: 0,
+          readOnly: true, holdings: rawPortfolio.unassignedHoldings,
+        }] : [])].map(account => ({
           ...normalizeInvestmentAmounts(account, ['totalValue', 'totalContributed', 'totalGainLoss'], account.currency || 'USD', currency, fxRates),
           currency,
           holdings: (account.holdings || []).map(holding => ({
@@ -315,6 +324,9 @@ export default function InvestmentsPage() {
           })),
         })),
       };
+      portfolio.accounts.forEach(account => {
+        if (account.holdings.length) account.totalValue = account.holdings.reduce((sum, h) => sum + h.marketValue, 0);
+      });
     }
     assetAccounts = rawAssetAccounts.map(asset => ({
       ...normalizeInvestmentAmounts(asset, ['value'], asset.currency || 'USD', currency, fxRates), currency,
@@ -379,7 +391,7 @@ export default function InvestmentsPage() {
       gainLoss: holding.gainLoss || 0,
       gainLossPercent: holding.gainLossPercent || 0,
       accountName: account.name,
-      halalState: holding.isHalal,
+      halalState: verifiedHalalState(holding),
       type: account.accountType,
     }))
   ).filter(row => row.value > 0);
@@ -399,6 +411,8 @@ export default function InvestmentsPage() {
       convertToUserCurrency(asset.value || 0, asset.currency, currency, fxRates),
     );
   });
+  const unallocated = combinedTotal - Array.from(allocationMap.values()).reduce((s, v) => s + v, 0);
+  if (unallocated > 0.01) addAllocation('Unitemized balance', unallocated);
   const allocationRows = Array.from(allocationMap.entries())
     .map(([label, value]) => ({ label, value, pct: combinedTotal > 0 ? (value / combinedTotal) * 100 : 0 }))
     .sort((a, b) => b.value - a.value)
@@ -414,8 +428,8 @@ export default function InvestmentsPage() {
   const halalValue = holdingRows
     .filter(row => row.halalState === true)
     .reduce((sum, row) => sum + row.value, 0);
-  const reviewValue = Math.max(0, trackedHoldingValue - halalValue);
-  const halalCoveragePct = trackedHoldingValue > 0 ? (halalValue / trackedHoldingValue) * 100 : 0;
+  const reviewValue = Math.max(0, combinedTotal - halalValue);
+  const halalCoveragePct = combinedTotal > 0 ? (halalValue / combinedTotal) * 100 : 0;
   const hasInvestmentBalances = accounts.length > 0 || additiveAssets.length > 0 || combinedTotal > 0;
   const largestPosition = [
     ...holdingRows.map(row => ({ name: row.symbol || row.name, value: row.value })),
@@ -435,8 +449,8 @@ export default function InvestmentsPage() {
     {
       label: 'Concentration',
       value: largestPosition ? `${largestPosition.name} · ${formatCompactPct(largestPositionPct)}` : 'Not enough data',
-      tone: largestPositionPct > 35 ? 'rose' : largestPositionPct > 20 ? 'amber' : 'emerald',
-      note: largestPositionPct > 35 ? 'One position dominates the portfolio.' : largestPositionPct > 20 ? 'Worth reviewing before adding more.' : 'No single position dominates.',
+      tone: trackedHoldingValue < combinedTotal * 0.95 ? 'slate' : largestPositionPct > 35 ? 'rose' : largestPositionPct > 20 ? 'amber' : 'emerald',
+      note: trackedHoldingValue < combinedTotal * 0.95 ? 'Holdings coverage is incomplete; concentration cannot be fully assessed.' : largestPositionPct > 35 ? 'One position dominates the portfolio.' : largestPositionPct > 20 ? 'Worth reviewing before adding more.' : 'Based on itemized positions only.',
     },
     {
       label: 'Halal coverage',
@@ -452,9 +466,9 @@ export default function InvestmentsPage() {
     },
     {
       label: 'Crypto / alternative',
-      value: cryptoValue > 0 ? `${formatCompactPct(cryptoPct)} of portfolio` : 'No crypto concentration',
-      tone: cryptoPct > 20 ? 'amber' : 'emerald',
-      note: cryptoPct > 20 ? 'Volatile exposure is high enough to review.' : 'No obvious crypto concentration risk.',
+      value: cryptoValue > 0 ? `${formatCompactPct(cryptoPct)} of portfolio` : 'Not assessed',
+      tone: cryptoPct > 20 ? 'amber' : 'slate',
+      note: cryptoPct > 20 ? 'Volatile exposure is high enough to review.' : 'Account types alone cannot establish underlying crypto exposure.',
     },
   ];
 
@@ -488,6 +502,7 @@ export default function InvestmentsPage() {
         >
           <p className="text-green-100 text-sm">{t('investmentsTotalPortfolioValue')}</p>
           <p className="text-4xl font-bold">{fmt(combinedTotal)}</p>
+          {portfolio?.costBasisCoveragePercent !== undefined && portfolio.costBasisCoveragePercent < 99.9 && <p className="text-sm text-green-100 mt-2">Gain figures cover only positions with known cost basis ({portfolio.costBasisCoveragePercent.toFixed(1)}% of tracked value).</p>}
           {assetTotal > 0 && totalValue > 0 && (
             <p className="text-green-200 text-xs mt-0.5">
               {tFmt('investmentsPlaidPlusManualFmt', [fmt(totalValue), fmt(assetTotal)])}
@@ -534,7 +549,7 @@ export default function InvestmentsPage() {
           <div className="mb-3 flex items-end justify-between gap-3">
             <div>
               <h2 className="text-lg font-semibold text-gray-900">Allocation, movers & risk</h2>
-              <p className="text-sm text-gray-500">Monarch-style portfolio intelligence with Barakah&apos;s halal-review lens.</p>
+              <p className="text-sm text-gray-500">Holdings coverage and recorded positions</p>
             </div>
             <Link href="/dashboard/halal" className="hidden sm:inline text-sm font-medium text-primary hover:underline">
               Review halal screens →
@@ -621,114 +636,7 @@ export default function InvestmentsPage() {
         </section>
       )}
 
-      {/* Backtested Performance — Monarch-parity 4-card strip showing
-          Your Portfolio's % return alongside S&P 500 / US Stocks / US Bonds
-          benchmarks. Benchmark numbers are PUBLIC-SOURCE TRAILING returns
-          dated to the snapshot below — not live. Real-time benchmark
-          pricing would require a market data subscription; for now this
-          surface lets users compare their portfolio to a fixed reference
-          point that we update with each release. */}
-      {portfolioHistory.length > 1 && (() => {
-        // 90-day Portfolio return from the existing history.
-        const last = portfolioHistory[portfolioHistory.length - 1];
-        const idx90 = Math.max(0, portfolioHistory.length - 90);
-        const ref90 = portfolioHistory[idx90] ?? portfolioHistory[0];
-        // Guard: if the baseline value is tiny (< $100) the % is meaningless
-        // (e.g. portfolio was just linked and first snapshot had $0.01)
-        const portfolio3m = (ref90?.totalValue && ref90.totalValue >= 100)
-          ? ((last.totalValue - ref90.totalValue) / ref90.totalValue) * 100
-          : null;
-        // 1-day Portfolio return — prefer the authoritative day-gain % from the
-        // portfolio summary (brokerage-style per-holding aggregate, same number
-        // the hero shows) so this card can't diverge from the headline. Fall back
-        // to a snapshot-to-snapshot diff only when the summary has no day value.
-        const prev = portfolioHistory[portfolioHistory.length - 2];
-        const portfolioToday = Math.abs(dayGainLossPct) >= 0.005
-          ? dayGainLossPct
-          : (prev?.totalValue
-              ? ((last.totalValue - prev.totalValue) / prev.totalValue) * 100
-              : (last.dayGainLossPercent || 0));
-
-        // BENCHMARK SNAPSHOT — public-index trailing returns as of
-        // 2026-05-01. Update these numbers in each release; the
-        // component is honest about staleness via the asOf label below.
-        const benchmarks = [
-          { name: 'S&P 500',   labelKey: 'investmentsBenchmarkSp500',   color: '#FF7043', threeMonth: 3.62, today: 0.28 },
-          { name: 'US Stocks', labelKey: 'investmentsBenchmarkUsStocks', color: '#42A5F5', threeMonth: 3.74, today: 0.31 },
-          { name: 'US Bonds',  labelKey: 'investmentsBenchmarkUsBonds',  color: '#9CCC65', threeMonth: -0.79, today: -0.20 },
-        ];
-        const fmtPctSigned = (n: number) =>
-          `${n > 0 ? '+' : ''}${n.toFixed(2)}%`;
-
-        return (
-          <div className="bg-white rounded-2xl shadow-sm p-5 mb-6">
-            <div className="flex items-center justify-between mb-4 flex-wrap gap-2">
-              <div>
-                <h2 className="text-lg font-semibold text-gray-900 flex items-center gap-2">
-                  {t('investmentsBacktestedHeading')}
-                  <span
-                    title={t('investmentsBacktestedTooltip')}
-                    className="text-xs text-gray-400 cursor-help border border-dashed border-gray-300 rounded-full w-4 h-4 inline-flex items-center justify-center"
-                  >
-                    i
-                  </span>
-                </h2>
-                <p className="text-xs text-gray-500 mt-0.5">{t('investmentsBacktestedSubtitle')}</p>
-              </div>
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {/* Your Portfolio card — first slot, primary tone. */}
-              <div className="rounded-xl border-2 border-emerald-600 p-4">
-                <div className="flex items-center gap-2 mb-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-emerald-600" aria-hidden="true" />
-                  <p className="text-sm font-semibold text-foreground">{t('investmentsYourPortfolio')}</p>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wide text-gray-400">{t('investmentsThreeMonths')}</p>
-                    {portfolio3m != null ? (
-                      <p className={`text-lg font-bold tabular-nums ${portfolio3m >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {fmtPctSigned(portfolio3m)}
-                      </p>
-                    ) : (
-                      <p className="text-sm text-gray-400">{t('investmentsNotEnoughHistory')}</p>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wide text-gray-400">{t('investmentsToday')}</p>
-                    <p className={`text-lg font-bold tabular-nums ${portfolioToday >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                      {fmtPctSigned(portfolioToday)}
-                    </p>
-                  </div>
-                </div>
-              </div>
-              {/* Benchmarks */}
-              {benchmarks.map((b) => (
-                <div key={b.name} className="rounded-xl border border-gray-200 p-4">
-                  <div className="flex items-center gap-2 mb-2">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: b.color }} aria-hidden="true" />
-                    <p className="text-sm font-semibold text-foreground">{t(b.labelKey)}</p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wide text-gray-400">{t('investmentsThreeMonths')}</p>
-                      <p className={`text-lg font-bold tabular-nums ${b.threeMonth >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {fmtPctSigned(b.threeMonth)}
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[10px] uppercase tracking-wide text-gray-400">{t('investmentsToday')}</p>
-                      <p className={`text-lg font-bold tabular-nums ${b.today >= 0 ? 'text-emerald-700' : 'text-rose-700'}`}>
-                        {fmtPctSigned(b.today)}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        );
-      })()}
+      <p className="text-sm text-gray-500 mb-4">Portfolio balance changes include deposits and withdrawals; they are not investment returns. Benchmark comparisons below use dated historical data when available.</p>
 
       {/* Portfolio Performance Chart */}
       {combinedTotal > 0 && portfolioHistory.length > 0 && (
@@ -891,18 +799,18 @@ export default function InvestmentsPage() {
                 <p className="text-lg font-bold text-gray-900">{fmt(combinedTotal)}</p>
               </div>
               <div>
-                <p className="text-xs text-gray-500">{t('investmentsTotalReturn')}</p>
+                <p className="text-xs text-gray-500">Known-basis gain</p>
                 <p className={`text-lg font-bold ${totalGainLoss >= 0 ? 'text-green-600' : 'text-red-600'}`}>
                   {fmt(totalGainLoss)} ({fmtPct(totalGainLossPct)})
                 </p>
               </div>
               <div>
                 <p className="text-xs text-gray-500">{t('investmentsHoldings')}</p>
-                <p className="text-lg font-bold text-gray-900">{portfolioHistory[portfolioHistory.length - 1]?.holdingCount || 0}</p>
+                <p className="text-lg font-bold text-gray-900">{accounts.reduce((n, a) => n + a.holdings.length, 0)}</p>
               </div>
               <div>
                 <p className="text-xs text-gray-500">{t('investmentsHalalPercent')}</p>
-                <p className="text-lg font-bold text-green-600">{(portfolioHistory[portfolioHistory.length - 1]?.halalPercent || 0).toFixed(1)}%</p>
+                <p className="text-lg font-bold text-gray-600">{holdingRows.some(h => h.halalState !== undefined) ? `${halalCoveragePct.toFixed(1)}%` : 'Not verified'}</p>
               </div>
             </div>
           )}
@@ -1006,7 +914,7 @@ export default function InvestmentsPage() {
                                   {h.isHalal === true && (
                                     <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full">{t('halalStatHalal')}</span>
                                   )}
-                                  {h.isHalal === false && (
+                                {h.screenedAt && h.isHalal === false && (
                                     <span className="text-xs bg-red-100 text-red-700 px-1.5 py-0.5 rounded-full">{t('txnReviewPill')}</span>
                                   )}
                                 </div>
@@ -1023,7 +931,7 @@ export default function InvestmentsPage() {
                                     </p>
                                   )}
                                 </div>
-                                <button
+                                {!account.readOnly && <button
                                   onClick={() => handleDeleteHolding(h.id)}
                                   // 2026-06-11: icon-only destructive button needed an
                                   // accessible name; reuses txnDeleteRowAria ("Delete {0}").
@@ -1031,7 +939,7 @@ export default function InvestmentsPage() {
                                   className="text-gray-300 hover:text-red-500 text-sm"
                                 >
                                   ✕
-                                </button>
+                                </button>}
                               </div>
                             </div>
                           );
@@ -1040,7 +948,7 @@ export default function InvestmentsPage() {
                     )}
 
                     {/* Account actions */}
-                    <div className="px-4 py-3 bg-gray-50 flex justify-between items-center border-t">
+                    {!account.readOnly && <div className="px-4 py-3 bg-gray-50 flex justify-between items-center border-t">
                       <button
                         onClick={() => { setAddHoldingFor(account.id); setHoldingForm(emptyHoldingForm); }}
                         className="text-sm text-primary font-medium hover:underline"
@@ -1053,7 +961,7 @@ export default function InvestmentsPage() {
                       >
                         {t('investmentsDeleteAccountBtn')}
                       </button>
-                    </div>
+                    </div>}
                   </div>
                 )}
               </div>

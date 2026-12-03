@@ -93,8 +93,8 @@ interface BillRowProps {
 function BillRow({ b, deletingId, dismissingName, onPaid, onEdit, onDelete, onDismissDetected }: BillRowProps) {
   const { fmt } = useCurrency();
   const days = getDaysUntilDue(b);
-  const isOverdue  = days !== null && days < 0 && !b.paid;
-  const isUpcoming = !isOverdue && days !== null && days <= 7 && !b.paid;
+  const isOverdue  = b.linkedSource !== 'subscription_detector' && days !== null && days < 0 && !b.paid;
+  const isUpcoming = b.linkedSource !== 'subscription_detector' && !isOverdue && days !== null && days <= 7 && !b.paid;
   // 2026-05-13: detected-subscription rows can be dismissed by the user
   // ("this isn't actually a subscription"). Other read-only rows (e.g.
   // Plaid-linked liability payments) are not dismissible because their
@@ -604,8 +604,10 @@ export default function BillsPage() {
   );
 
   const now = Date.now();
-  const unpaid = bills.filter(b => !b.paid);
-  const paid   = bills.filter(b => b.paid);
+  const candidates = bills.filter(b => b.linkedSource === 'subscription_detector');
+  const confirmedBills = bills.filter(b => b.linkedSource !== 'subscription_detector');
+  const unpaid = confirmedBills.filter(b => !b.paid);
+  const paid   = confirmedBills.filter(b => b.paid);
 
   // Overdue: nextDueDate in the past and not paid
   const overdue  = unpaid.filter(b => { const days = getDaysUntilDue(b); return days !== null && days < 0; });
@@ -622,7 +624,7 @@ export default function BillsPage() {
   // No nextDueDate
   const noDueDate = unpaid.filter(b => !b.nextDueDate);
 
-  const monthlyTotal = bills.reduce((s, b) => {
+  const monthlyTotal = unpaid.reduce((s, b) => {
     if (b.frequency === 'monthly')    return s + b.amount;
     if (b.frequency === 'quarterly')  return s + b.amount / 3;
     if (b.frequency === 'yearly')     return s + b.amount / 12;
@@ -652,7 +654,7 @@ export default function BillsPage() {
     return 0;
   }
   const byFrequency: Record<string, { count: number; total: number; monthlyEquivalent: number; items: typeof bills }> = {};
-  for (const b of bills) {
+  for (const b of unpaid) {
     const key = b.frequency || 'monthly';
     if (!byFrequency[key]) byFrequency[key] = { count: 0, total: 0, monthlyEquivalent: 0, items: [] };
     byFrequency[key].count += 1;
@@ -702,7 +704,7 @@ export default function BillsPage() {
       >
         <div className="bg-white rounded-xl p-4">
           <p className="text-gray-500 text-xs">{t('billsTotalBills')}</p>
-          <p className="text-2xl font-bold text-primary">{bills.length}</p>
+          <p className="text-2xl font-bold text-primary">{confirmedBills.length}</p>
         </div>
         <div className="bg-white rounded-xl p-4">
           <p className="text-gray-500 text-xs">{t('billsOverdueLabel')}</p>
@@ -771,6 +773,11 @@ export default function BillsPage() {
       )}
 
       {/* Sections */}
+      {candidates.length > 0 && <section className="mb-6 border-t border-gray-200 pt-4">
+        <h2 className="font-semibold text-gray-900">Detected candidates ({candidates.length})</h2>
+        <p className="text-sm text-gray-500 mb-3">Not confirmed bills. Excluded from totals and due alerts. Add a bill to confirm an obligation, or dismiss a false match.</p>
+        <Section title="Review candidates" items={candidates} color="text-gray-600" now={now} deletingId={deletingId} dismissingName={dismissingName} onPaid={handlePaid} onEdit={openEdit} onDelete={handleDelete} onDismissDetected={handleDismissDetected} />
+      </section>}
       {view === 'list' ? (
         <>
           <Section title={t('billsSectionOverdue')}      items={overdue}   color="text-red-700"    now={now} deletingId={deletingId} dismissingName={dismissingName} onPaid={handlePaid} onEdit={openEdit} onDelete={handleDelete} onDismissDetected={handleDismissDetected} />
@@ -781,7 +788,7 @@ export default function BillsPage() {
         </>
       ) : (
         <BillsCalendar
-          bills={bills}
+          bills={confirmedBills}
           year={calMonth.year}
           month={calMonth.month}
           now={now}

@@ -116,6 +116,9 @@ interface PlaidAccount {
   availableBalance: number | null;
   currencyCode: string;
   lastSyncedAt: number | null;
+  lastTransactionSyncAt?: number | null;
+  latestTransactionAt?: number | null;
+  lastBalanceSyncAt?: number | null;
   syncStatus?: 'idle' | 'syncing' | 'error' | null;
   lastSyncError?: string | null;
 }
@@ -829,10 +832,14 @@ function ImportPageInner() {
                               {t('importAcctSyncErrorPrefix')}{acct.lastSyncError || t('importAcctSyncErrorFallback')}
                             </p>
                           ) : (() => {
-                            const d = safeDate(acct.lastSyncedAt);
-                            return d ? (
-                              <p className="text-xs text-gray-400">{tFmt('importAcctSyncedRelFmt', [d.toLocaleDateString(dateLocale)])}</p>
-                            ) : null;
+                            const balanceDate = safeDate(acct.lastBalanceSyncAt);
+                            const transactionDate = safeDate(acct.lastTransactionSyncAt);
+                            return <div className="text-xs text-gray-500 mt-1 space-y-1">
+                              <p>Balance checked: {balanceDate?.toLocaleString(dateLocale) ?? 'Not yet recorded'}</p>
+                              <p>Transactions checked: {transactionDate?.toLocaleString(dateLocale) ?? 'Not yet recorded'}</p>
+                              <p>Latest imported activity: {safeDate(acct.latestTransactionAt)?.toLocaleDateString(dateLocale) ?? 'No bank transactions recorded'}</p>
+                              {!transactionDate && <p className="text-amber-700">Balance updates do not confirm transaction history is current.</p>}
+                            </div>;
                           })()}
                         </div>
                 <div className="flex flex-wrap gap-2">

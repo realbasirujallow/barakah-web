@@ -207,11 +207,11 @@ type SidebarSection = 'spending' | 'plan' | 'islamic' | 'family' | 'profile' | '
 const sectionConfig: Record<SidebarSection, { label: string; items: string[] }> = {
   spending: {
     label: 'Spending',
-    items: ['Transactions', 'Budget', 'Recurring', 'Audit Ledger', 'Transaction Rules', 'Analytics', 'Riba Detector', 'Subscription Detector'],
+    items: ['Transactions', 'Budget', 'Recurring', 'Bills', 'Import Data', 'Audit Ledger', 'Transaction Rules', 'Analytics', 'Riba Detector', 'Subscription Detector'],
   },
   plan: {
     label: 'Plan',
-    items: ['Savings Goals', 'Forecasting', 'Debts', 'Bills', 'Retirement Zakat', 'Assets', 'Side Hustles', 'Net Worth', 'Investments', 'Stock Screener', 'Market Prices', 'Barakah Score', 'Financial Summary', 'Reports', 'Import Data'],
+    items: ['Savings Goals', 'Forecasting', 'Debts', 'Retirement Zakat', 'Assets', 'Side Hustles', 'Net Worth', 'Investments', 'Stock Screener', 'Market Prices', 'Barakah Score', 'Financial Summary', 'Reports'],
   },
   islamic: {
     label: 'Islamic',

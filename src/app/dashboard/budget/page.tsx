@@ -505,9 +505,9 @@ export default function BudgetPage() {
           }`}>{fmt(totalBudget - totalSpent)}</p>
         </div>
         <div className="bg-white rounded-xl p-5">
-          <p className="text-gray-500 text-sm">Left to budget</p>
+          <p className="text-gray-500 text-sm">Suggested monthly budget total</p>
           <p className="text-2xl font-bold text-primary">{suggestionsLoading ? '…' : fmt(suggestedTotal)}</p>
-          <p className="text-xs text-gray-400 mt-1">From recent unbudgeted categories</p>
+          <p className="text-xs text-gray-400 mt-1">Based on past spending, not money available</p>
         </div>
       </div>
 

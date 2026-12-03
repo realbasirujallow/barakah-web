@@ -996,6 +996,8 @@ export const api = {
   },
 
   // Transactions
+  getFilteredTransactions: (params: Record<string, string>) =>
+    apiFetch(`/api/transactions/filter?${new URLSearchParams(params)}`, {}, API_TIMEOUT, true),
   getTransactions: (type?: string, page?: number, size?: number, search?: string, accountId?: number, suppressUnauthorized = true) => {
     const params = new URLSearchParams();
     if (type) params.set('type', type);
@@ -1582,8 +1584,11 @@ export const api = {
   // suppressUnauthorized=true: mount-fired from /dashboard/investments;
   // a transient 401 must not cascade into a forced logout (same class
   // as R14 hardening).
-  getInvestmentBenchmarks: (period: string = '6m', suppressUnauthorized = true) =>
-    apiFetch(`/api/investments/benchmarks?period=${encodeURIComponent(period)}`, {}, API_TIMEOUT, suppressUnauthorized),
+  getInvestmentBenchmarks: async (period: string = '1m', suppressUnauthorized = true) => {
+    const result = await apiFetch(`/api/investments/benchmark?range=${encodeURIComponent(period.toUpperCase())}&symbol=SPY`, {}, API_TIMEOUT, suppressUnauthorized);
+    if (result.benchmarkPlaceholder !== false || result.benchmarkSymbol !== 'SPY') return {series: null};
+    return {series: {sp500: (result.benchmark ?? []).map((p: {date: string; percent: number}) => ({date: p.date, percentChange: p.percent})), usStocks: [], usBonds: []}};
+  },
 
   // Forecasting (2026-05-03 — backs /dashboard/forecasting). Multi-scenario
   // (2026-06-17): scenario switcher, real/future dollar toggle, forecast events.

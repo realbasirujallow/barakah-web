@@ -32,6 +32,7 @@ import { Coins, ArrowLeftRight, Upload, PieChart, LineChart, type LucideIcon } f
 import { CategoryIcon } from '../../lib/categoryIcon';
 import { Badge } from '../../components/ui/badge';
 import HeroLink from '../../components/HeroLink';
+import { DailyWorkspace } from '../../components/dashboard/DailyWorkspace';
 
 interface IslamicEvent { name: string; daysAway: number; hijriDate: string; approximateGregorianDate: string; }
 interface HijriData { hijriDate: string; hijriMonthName: string; hijriDay?: number; hijriMonth?: number; hijriYear?: number; isRamadan: boolean; upcomingEvents: IslamicEvent[]; }
@@ -360,7 +361,7 @@ export default function DashboardPage() {
         // page already uses for its tab badge.
         api.getReviewQueue(0, 1),
         // 2026-05-02: recurring summary for the new dashboard preview card.
-        api.getRecurringTransactions().catch(() => null),
+        api.getRecurringOverview().catch(() => null),
         // 2026-05-15: grouped assets — used as a fallback for the
         // Investments card when the user has no manually-tracked portfolio
         // (i.e. all their investments are Plaid-linked into the Assets table).
@@ -437,13 +438,9 @@ export default function DashboardPage() {
       // 2026-05-02: recurring summary — collapse the txs into a single
       // {income, expense, count} record for the dashboard preview card.
       if (recurringResult.status === 'fulfilled' && recurringResult.value) {
-        type RecTx = { amount: number; type: string; recurringActive?: boolean };
-        const data = recurringResult.value as { transactions?: RecTx[] } | RecTx[] | null;
-        const list: RecTx[] = Array.isArray(data) ? data : (data?.transactions ?? []);
-        const active = list.filter(t => t.recurringActive !== false);
-        const income = active.filter(t => t.type === 'income').reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0);
-        const expense = active.filter(t => t.type !== 'income').reduce((s, t) => s + Math.abs(Number(t.amount) || 0), 0);
-        setRecurringSummary({ income, expense, count: active.length });
+        const data = recurringResult.value as {income?: {expected?: number; count?: number}; expenses?: {total?: number; count?: number}; creditCards?: {total?: number; count?: number}};
+        setRecurringSummary({income: Number(data.income?.expected ?? 0), expense: Number(data.expenses?.total ?? 0) + Number(data.creditCards?.total ?? 0),
+          count: (data.income?.count ?? 0) + (data.expenses?.count ?? 0) + (data.creditCards?.count ?? 0)});
       }
       // Top movers: filter out holdings with stale/missing prices (currentPrice<=0,
       // marketValue<$1, or absurd |pct|>200% — the GTLL 9900% bug). Backend exposes
@@ -799,6 +796,10 @@ export default function DashboardPage() {
           */}
         </div>
       </header>
+
+      <DailyWorkspace userId={user?.id ?? 'guest'} loading={widgetsLoading} fmt={fmt}
+        spending={widgets?.spending} budget={widgets?.budgetOverview}
+        transactions={widgets?.recentTransactions?.transactions} bills={widgets?.upcomingBills?.bills} />
 
       {/* ── Weekly Recap (R45 — Monarch-style upgrade) ──────────────────────
           Replaces the previous one-line green "Weekly Insight Banner"
@@ -1716,7 +1717,7 @@ export default function DashboardPage() {
                 <div>
                   <p className="text-xs text-gray-500 uppercase tracking-wide">{t('recurringTitle')}</p>
                   <p className="text-base font-bold text-foreground mt-0.5">
-                    {fmt(recurringSummary.income + recurringSummary.expense)} <span className="text-xs text-gray-500 font-normal">{t('profPerMonth')}</span>
+                    {fmt(recurringSummary.expense)} <span className="text-xs text-gray-500 font-normal">expected outflows this month</span>
                   </p>
                 </div>
                 <Link href="/dashboard/recurring" className="text-sm text-primary font-medium hover:underline">{t('dashViewAll')}</Link>

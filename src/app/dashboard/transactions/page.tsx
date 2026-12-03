@@ -24,6 +24,7 @@ import { useBodyScrollLock } from '../../../lib/useBodyScrollLock';
 import { prettifyDescription } from '../../../lib/prettifyDescription';
 import { MerchantLogo } from '../../../components/MerchantLogo';
 import { supportsPlaid } from '../../../lib/bankCoverage';
+import { EMPTY_TRANSACTION_FILTERS, transactionFilterParams, type TransactionFilters } from '../../../lib/transactionFilters';
 
 // ── Supported currencies ──────────────────────────────────────────────────────
 const CURRENCIES = [
@@ -166,6 +167,16 @@ export default function TransactionsPage() {
   });
   const [search, setSearch] = useState(urlCategory);
   const [searchDebounce, setSearchDebounce] = useState(urlCategory);
+  const [advanced, setAdvanced] = useState<TransactionFilters>(() => ({
+    ...EMPTY_TRANSACTION_FILTERS, category: urlCategory,
+    from: /^\d{4}-\d{2}$/.test(urlMonth) ? `${urlMonth}-01` : '',
+    to: /^\d{4}-\d{2}$/.test(urlMonth) ? localDateKey(new Date(Number(urlMonth.slice(0, 4)), Number(urlMonth.slice(5, 7)), 0).getTime()) : '',
+  }));
+  const [bankOptions, setBankOptions] = useState<{id: number; institutionName: string; accountName: string; accountMask?: string}[]>([]);
+  useEffect(() => { api.plaidGetAccounts().then(r => setBankOptions(r.accounts ?? [])).catch(() => {}); }, []);
+  const changeAdvanced = (key: keyof TransactionFilters, value: string) => {
+    setAdvanced(prev => ({ ...prev, [key]: value })); setPage(0); setSelectedIds(new Set()); setSelectAllPages(false);
+  };
   const [exportingCsv, setExportingCsv] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -482,6 +493,7 @@ export default function TransactionsPage() {
     const timer = setTimeout(() => { setSearchDebounce(search); setPage(0); }, 300);
     return () => clearTimeout(timer);
   }, [search]);
+  useEffect(() => { setSelectedIds(new Set()); setSelectAllPages(false); }, [searchDebounce]);
 
   // 2026-06-08 (founder report: page froze 2× while making changes):
   // every load() used to fire 4 parallel API calls (transactions +
@@ -514,9 +526,11 @@ export default function TransactionsPage() {
     // symptom — the user only cares that the NEWEST data lands.
     const myGen = ++loadGenRef.current;
 
-    const txPromise = filter === 'needs_review'
-      ? api.getReviewQueue(page, pageSize)
-      : api.getTransactions(filter === 'all' ? undefined : filter, page, pageSize, searchDebounce || undefined);
+    const txPromise = api.getFilteredTransactions({
+      ...transactionFilterParams(advanced), page: String(page), size: String(pageSize),
+      ...(filter === 'needs_review' ? {needsReview: 'true'} : filter !== 'all' ? {type: filter} : {}),
+      ...(searchDebounce ? {search: searchDebounce} : {}),
+    });
     // Only fetch subscription once per session. Free + plus state
     // rarely flips inside a single transactions session; the rare
     // upgrade reloads the dashboard anyway.
@@ -544,6 +558,9 @@ export default function TransactionsPage() {
         // Drop results from superseded fetches — a slower previous
         // load() must not overwrite the newest data with stale rows.
         if (myGen !== loadGenRef.current) return;
+        if (results[0].status === 'rejected') {
+          setError(t('txnLoadFailedRetry')); return;
+        }
         const transactionsResult = results[0].status === 'fulfilled' ? results[0].value : null;
         const subscriptionResult = results[1].status === 'fulfilled' ? results[1].value : null;
         const reviewResult = results[2].status === 'fulfilled' ? results[2].value : null;
@@ -587,9 +604,9 @@ export default function TransactionsPage() {
         toast(t('txnLoadFailed'), 'error');
         setError(t('txnLoadFailedRetry'));
       })
-      .finally(() => setLoading(false));
+      .finally(() => { if (myGen === loadGenRef.current) setLoading(false); });
   };
-  useEffect(() => { load(); }, [filter, page, pageSize, searchDebounce]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [filter, page, pageSize, searchDebounce, advanced]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (reviewedTrackedRef.current || txs.length === 0) return;
     reviewedTrackedRef.current = true;
@@ -1244,7 +1261,32 @@ export default function TransactionsPage() {
           Founder feedback: "user can navigate to another month or
           expense without remaining on 1 page is annoying — Monarch
           has this in a nice way."  This is the Monarch-style nav. */}
-      {(urlMonth || urlCategory) && (
+      <fieldset className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4 border-y border-gray-200 py-3">
+        <legend className="text-sm font-semibold">Filter transactions</legend>
+        <label className="text-xs text-gray-600">Account
+          <select aria-label="Filter account" value={advanced.accountId} onChange={e => changeAdvanced('accountId', e.target.value)} className="block w-full border rounded-md p-2 bg-white text-gray-900">
+            <option value="">All accounts</option>
+            {bankOptions.map(a => <option key={a.id} value={a.id}>{a.institutionName} {a.accountName} {a.accountMask}</option>)}
+          </select>
+        </label>
+        <label className="text-xs text-gray-600">Category
+          <select aria-label="Filter category" value={advanced.category} onChange={e => changeAdvanced('category', e.target.value)} className="block w-full border rounded-md p-2 bg-white text-gray-900">
+            <option value="">All categories</option>
+            {CATEGORIES.map(c => <option key={c} value={c}>{categoryLabel(c)}</option>)}
+          </select>
+        </label>
+        {(['from', 'to', 'minAmount', 'maxAmount'] as const).map(key => <label key={key} className="text-xs text-gray-600">
+          {{from: 'From date', to: 'Through date', minAmount: 'Minimum native amount', maxAmount: 'Maximum native amount'}[key]}
+          <input aria-label={key} type={key === 'from' || key === 'to' ? 'date' : 'number'} min={key.includes('Amount') ? '0' : undefined} step={key.includes('Amount') ? '0.01' : undefined} value={advanced[key]} onChange={e => changeAdvanced(key, e.target.value)} className="block w-full border rounded-md p-2 bg-white text-gray-900" />
+        </label>)}
+        <label className="text-xs text-gray-600">Native currency
+          <select aria-label="Filter currency" value={advanced.currency} onChange={e => changeAdvanced('currency', e.target.value)} className="block w-full border rounded-md p-2 bg-white text-gray-900">
+            <option value="">All currencies</option>{[...new Set([...CURRENCIES, preferredCurrency, ...txs.map(tx => tx.currency).filter((c): c is string => !!c)])].map(c => <option key={c}>{c}</option>)}
+          </select>
+        </label>
+        <button type="button" onClick={() => { setAdvanced({...EMPTY_TRANSACTION_FILTERS}); setSearch(''); setPage(0); setSelectedIds(new Set()); setSelectAllPages(false); }} className="self-end text-sm underline py-2">Clear filters</button>
+      </fieldset>
+      {(urlMonth || urlCategory) && advanced.category === urlCategory && (!urlMonth || advanced.from === `${urlMonth}-01`) && (
         <div className="mb-3 flex flex-wrap items-center gap-2 px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-900">
           {urlMonth && (() => {
             const [y, m] = urlMonth.split('-').map(Number);
@@ -1594,7 +1636,7 @@ export default function TransactionsPage() {
               {selectAllPages ? tFmt('txnDeleteAllFmt', [totalElements]) : selectedIds.size > 0 ? tFmt('txnDeleteNFmt', [selectedIds.size]) : t('txnDelete')}
             </button>
           </div>
-          {allPageSelected && hasMorePages && !selectAllPages && (
+          {allPageSelected && hasMorePages && !selectAllPages && !Object.values(advanced).some(Boolean) && filter !== 'needs_review' && (
             <div className="bg-blue-50 border-t border-blue-100 px-3 py-2 flex items-center gap-2 text-sm text-blue-800">
               {/* 2026-06-08 (EDGE-PLURAL-TXN-1): pick singular variant
                   when count is exactly 1. */}
@@ -1641,9 +1683,7 @@ export default function TransactionsPage() {
           type Group = { key: string; label: string; rows: Tx[]; net: number };
           const groups: Group[] = [];
           const byKey: Record<string, Group> = {};
-          const monthFilteredTxs = urlMonth
-              ? txs.filter(t => localDateKey(t.timestamp).startsWith(urlMonth))
-              : txs;
+          const monthFilteredTxs = txs;
           for (const t of monthFilteredTxs) {
             const d = new Date(t.timestamp);
             // #6: bucket by the LOCAL calendar date so the group a row lands in
