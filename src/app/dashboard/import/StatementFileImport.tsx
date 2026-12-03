@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { FileUp, ShieldCheck } from 'lucide-react';
 import { api } from '../../../lib/api';
+import { trackEvent } from '../../../lib/analytics';
 import { useCurrency } from '../../../lib/useCurrency';
 import { useI18n } from '../../../lib/i18n';
 
@@ -32,6 +33,7 @@ export default function StatementFileImport({ onImported }: { onImported?: () =>
     setBusy(true); setError(''); setResult('');
     try {
       const data = await api.statementPreview(file, currency);
+      trackEvent('activation_import_preview', {route: 'statement', outcome: 'success'});
       setFormat(String(data?.format || '').toUpperCase());
       setRows(((data?.transactions || []) as Omit<PreviewRow, 'selected'>[]).map(r => ({ ...r, selected: true })));
     } catch (e) {
@@ -56,6 +58,7 @@ export default function StatementFileImport({ onImported }: { onImported?: () =>
       const imported = Number(res?.imported || 0);
       const failed = Number(res?.failed || 0);
       setResult(`${imported} transaction${imported === 1 ? '' : 's'} imported${failed ? `; ${failed} skipped` : ''}.`);
+      trackEvent('activation_import_result', {route: 'statement', outcome: imported > 0 ? failed ? 'partial' : 'success' : 'no_rows_saved'});
       if (imported) onImported?.();
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Import failed. Nothing else was changed.');

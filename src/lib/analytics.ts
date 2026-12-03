@@ -38,9 +38,11 @@ export function trackEvent(eventName: string, params?: Record<string, unknown>) 
   // Keep first-touch attribution on activation events (setup, first account
   // link, first zakat calculation) without collecting any financial or PII.
   // Explicit call-site values win so feature-specific events stay intact.
-  const enriched = { ...getAcquisitionAnalyticsContext(), ...params };
+  let context: Record<string, unknown> = {};
+  try { context = getAcquisitionAnalyticsContext(); } catch { /* attribution is best effort */ }
+  const enriched = { ...context, ...params };
   if (typeof window !== 'undefined' && window.gtag) {
-    window.gtag('event', eventName, enriched);
+    try { window.gtag('event', eventName, enriched); } catch { /* analytics cannot block a workflow */ }
   }
   try {
     if ((posthog as unknown as { __loaded?: boolean }).__loaded) {

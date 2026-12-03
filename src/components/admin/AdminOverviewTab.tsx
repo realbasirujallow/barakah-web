@@ -23,6 +23,7 @@ import type {
 } from './adminTypes';
 import { PLAN_LABELS, SUB_STATUS_LABELS, fmtDateMs, formatCountry, formatLocation } from './adminFormatting';
 import AdminJobHealthCard from './AdminJobHealthCard';
+import { BillingProviderAudit } from './BillingProviderAudit';
 import Link from 'next/link';
 
 export interface AdminOverviewTabProps {
@@ -497,6 +498,7 @@ export function AdminOverviewTab({
       {/* 2026-05-18 — Cross-job failure feed (admin-robustness gap #5).
           Renders nothing for non-admin viewers. */}
       <AdminJobHealthCard />
+      <BillingProviderAudit />
 
       {activationSummary && (
         <div className="bg-white rounded-2xl p-5 border">

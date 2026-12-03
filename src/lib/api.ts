@@ -1923,6 +1923,8 @@ export const api = {
    * Without this, the tab was filtering /admin/active-users client-side and
    * missing unverified rows that didn't land on page 1.
    */
+  getBillingProviderAudit: () => apiFetch('/admin/billing-provider-audit', {}, API_TIMEOUT, true),
+  runBillingProviderAudit: () => apiFetch('/admin/billing-provider-audit', {method: 'POST'}, API_TIMEOUT, true),
   adminGetUnverifiedUsers: () =>
     apiFetch('/admin/unverified-users', {}, API_TIMEOUT, true),
   adminResetPassword: (userId: number) =>
@@ -2432,13 +2434,13 @@ export const api = {
     apiFetch('/api/plaid/items-needing-relink', {}, API_TIMEOUT, suppressUnauthorized),
 
   // Exports
-  downloadTransactionsCsv: (period = 'month') => {
+  downloadTransactionsCsv: (period = 'month', filters?: Record<string, string>) => {
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    return apiDownload(`/api/transactions/export/csv?period=${period}`, `barakah_transactions_${date}.csv`);
+    return apiDownload(`/api/transactions/export/csv?${new URLSearchParams({period, ...filters})}`, `barakah_transactions_${date}.csv`);
   },
-  downloadTransactionsPdf: (period = 'month') => {
+  downloadTransactionsPdf: (period = 'month', filters?: Record<string, string>) => {
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    return apiDownload(`/api/transactions/export/pdf?period=${period}`, `barakah_transactions_${date}.pdf`);
+    return apiDownload(`/api/transactions/export/pdf?${new URLSearchParams({period, ...filters})}`, `barakah_transactions_${date}.pdf`);
   },
   downloadZakatReport: () => {
     const date = new Date().toISOString().slice(0, 10).replace(/-/g, '');

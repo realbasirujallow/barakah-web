@@ -180,6 +180,7 @@ export default function TransactionsPage() {
     setAdvanced(prev => ({ ...prev, [key]: value })); setPage(0); setSelectedIds(new Set()); setSelectAllPages(false);
   };
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [exportScope, setExportScope] = useState('filtered');
   const [exportingPdf, setExportingPdf] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
   const [page, setPage] = useState(0);
@@ -1033,13 +1034,19 @@ export default function TransactionsPage() {
     }
   };
 
+  const exportParameters = () => exportScope === 'all' ? undefined : {
+    ...transactionFilterParams(advanced), scope: 'filtered',
+    ...(filter === 'needs_review' ? {needsReview: 'true'} : filter !== 'all' ? {type: filter} : {}),
+    ...(search ? {search} : {}),
+  };
+
   const handleExportCsv = async () => {
     setExportingCsv(true); setExportError(null);
     // trackFeatureUse fires on every click (not scoped to first-use) so
     // paid-acquisition dashboards can read repeat-use as an engagement
     // signal. Backend also emits metrics.recordExport('csv').
     try { trackFeatureUse('export_transactions_csv'); } catch { /* GA4 unavailable */ }
-    try { await api.downloadTransactionsCsv(); }
+    try { await api.downloadTransactionsCsv('all', exportParameters()); }
     catch (err) { logError(err, { context: 'transactions.exportCsv' }); toast(t('txnCsvFailed'), 'error'); setExportError(t('txnCsvFailedRetry')); }
     setExportingCsv(false);
   };
@@ -1047,7 +1054,7 @@ export default function TransactionsPage() {
   const handleExportPdf = async () => {
     setExportingPdf(true); setExportError(null);
     try { trackFeatureUse('export_transactions_pdf'); } catch { /* GA4 unavailable */ }
-    try { await api.downloadTransactionsPdf(); }
+    try { await api.downloadTransactionsPdf('all', exportParameters()); }
     catch (err) { logError(err, { context: 'transactions.exportPdf' }); toast(t('txnPdfFailed'), 'error'); setExportError(t('txnPdfFailedRetry')); }
     setExportingPdf(false);
   };
@@ -1084,6 +1091,9 @@ export default function TransactionsPage() {
         actions={
           <>
             <SyncBanksButton onSynced={load} label={t('txnSyncBanks')} />
+            <select aria-label="Export scope" value={exportScope} onChange={e => setExportScope(e.target.value)} className="border border-border rounded-md px-2 py-2 bg-background text-sm">
+              <option value="filtered">Export filtered results</option><option value="all">Export all transactions</option>
+            </select>
             <button onClick={handleExportCsv} disabled={exportingCsv}
               className="border border-primary text-primary px-3 py-2 rounded-lg hover:bg-green-50 text-sm font-medium disabled:opacity-50 flex items-center gap-1">
               {exportingCsv ? <span className="animate-spin w-3 h-3 border-2 border-primary border-t-transparent rounded-full inline-block" /> : '📥'} {t('txnExportCsv')}

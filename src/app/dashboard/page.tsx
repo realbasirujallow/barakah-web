@@ -33,6 +33,7 @@ import { CategoryIcon } from '../../lib/categoryIcon';
 import { Badge } from '../../components/ui/badge';
 import HeroLink from '../../components/HeroLink';
 import { DailyWorkspace } from '../../components/dashboard/DailyWorkspace';
+import { FirstTransactionStart } from '../../components/dashboard/FirstTransactionStart';
 
 interface IslamicEvent { name: string; daysAway: number; hijriDate: string; approximateGregorianDate: string; }
 interface HijriData { hijriDate: string; hijriMonthName: string; hijriDay?: number; hijriMonth?: number; hijriYear?: number; isRamadan: boolean; upcomingEvents: IslamicEvent[]; }
@@ -576,21 +577,13 @@ export default function DashboardPage() {
   // state CTA which already has Connect Bank guidance).
   const [gettingStartedDismissed, setGettingStartedDismissed] = useState(false);
   useEffect(() => {
-    setGettingStartedDismissed(safeGetItem('barakah_getting_started_dismissed') === 'true');
-  }, []);
+    setGettingStartedDismissed(safeGetItem(`barakah_getting_started_dismissed:${user?.id}`) === 'true');
+  }, [user?.id]);
   const dismissGettingStarted = () => {
-    safeSetItem('barakah_getting_started_dismissed', 'true');
+    safeSetItem(`barakah_getting_started_dismissed:${user?.id}`, 'true');
     setGettingStartedDismissed(true);
   };
   const gettingStartedItems: GettingStartedItem[] = [
-    {
-      id: 'bank',
-      label: t('dashGsConnectBank'),
-      description: t('dashGsConnectBankDesc'),
-      href: '/dashboard/import',
-      done: ((widgets?.netWorthMini?.totalAssets ?? 0) > 0)
-        || ((widgets?.recentTransactions?.totalCount ?? 0) > 0),
-    },
     {
       id: 'tx',
       label: t('dashGsAddTransaction'),
@@ -938,6 +931,7 @@ export default function DashboardPage() {
           - Primary CTA + secondary sample-data + a third "set up manually" link
           - Sample-data caveat in muted-foreground
           - Dotted-border card uses semantic tokens so dark mode auto-flips */}
+      {!loading && widgets?.recentTransactions?.totalCount === 0 && <FirstTransactionStart country={user?.country} />}
       {hasNoData && (
         <div className="bg-card border-2 border-dashed border-primary/30 rounded-2xl p-8 mb-6 text-center motion-safe:animate-fade-up-200">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 text-3xl mb-3">
@@ -969,7 +963,7 @@ export default function DashboardPage() {
               href="/dashboard/import"
               className="inline-flex items-center justify-center bg-primary text-primary-foreground px-6 py-3 rounded-md font-semibold hover:bg-primary/90 transition-colors"
             >
-              {t('dashSetupConnectBank')}
+              {t('countryStatementImportAction')}
             </Link>
             <button
               type="button"

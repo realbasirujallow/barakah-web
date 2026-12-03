@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { usePlaidLink } from 'react-plaid-link';
 import { History } from 'lucide-react';
+import { bankFreshness } from '../../../lib/bankFreshness';
 import { api } from '../../../lib/api';
 import { useAuth } from '../../../context/AuthContext';
 import {
@@ -839,6 +840,7 @@ function ImportPageInner() {
                               <p>Transactions checked: {transactionDate?.toLocaleString(dateLocale) ?? 'Not yet recorded'}</p>
                               <p>Latest imported activity: {safeDate(acct.latestTransactionAt)?.toLocaleDateString(dateLocale, {timeZone: 'UTC'}) ?? 'No bank transactions recorded'}</p>
                               {!transactionDate && <p className="text-amber-700">Balance updates do not confirm transaction history is current.</p>}
+                              {bankFreshness(acct) && <p role="status" className="text-amber-700">{bankFreshness(acct)}</p>}
                             </div>;
                           })()}
                         </div>
@@ -972,7 +974,7 @@ function ImportPageInner() {
           mapping — web equivalent of mobile's "Map CSV Columns" sheet. Shown
           alongside the Monarch dropzone (only while it's idle, so the two
           flows never stack mid-import). */}
-      {step === 'upload' && <GenericCsvImport />}
+      {step === 'upload' && <section id="statement-import"><GenericCsvImport /></section>}
 
       {step === 'preview' && csvFormat === 'balances' && (
         <>

@@ -11,6 +11,7 @@
 
 import { useRef, useState } from 'react';
 import { api } from '../../../lib/api';
+import { trackEvent } from '../../../lib/analytics';
 import { useI18n } from '../../../lib/i18n';
 import { useCurrency } from '../../../lib/useCurrency';
 import Link from 'next/link';
@@ -266,9 +267,11 @@ export default function GenericCsvImport({ onImported }: { onImported?: () => vo
         if (res?.error) { setError(res.error); break; }
       }
       setResult({ imported, failed, errors: errors.length ? errors : undefined });
+      trackEvent('activation_import_result', {route: 'csv', outcome: imported > 0 ? failed > 0 ? 'partial' : 'success' : 'no_rows_saved'});
       setStep('done');
       onImported?.();
     } catch (e: unknown) {
+      trackEvent('activation_import_result', {route: 'csv', outcome: 'failed'});
       setError(e instanceof Error ? e.message : t('importImportFailed'));
     } finally {
       setImporting(false);
