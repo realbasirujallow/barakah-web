@@ -151,6 +151,7 @@ export default function TransactionsPage() {
   // whose first page didn't happen to include a payroll row.
   const [summary, setSummary] = useState<{ totalIncome: number; totalExpenses: number; totalTransfers: number; period: string } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [initialLoadComplete, setInitialLoadComplete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(() => searchParams?.get('add') === '1');
   const [editTx, setEditTx]     = useState<Tx | null>(null);
@@ -601,7 +602,7 @@ export default function TransactionsPage() {
         toast(t('txnLoadFailed'), 'error');
         setError(t('txnLoadFailedRetry'));
       })
-      .finally(() => { if (myGen === loadGenRef.current) setLoading(false); });
+      .finally(() => { if (myGen === loadGenRef.current) { setLoading(false); setInitialLoadComplete(true); } });
   };
   useEffect(() => { load(); }, [filter, page, pageSize, searchDebounce, advanced]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -1052,17 +1053,7 @@ export default function TransactionsPage() {
   };
 
   // ── Skeleton loading ──────────────────────────────────────────────────────
-  if (loading) return <SkeletonPage summaryCount={3} listCount={6} />;
-
-  if (error) return (
-    <div className="text-center py-20">
-      <p className="text-4xl mb-3">⚠️</p>
-      <p className="text-red-600 font-medium mb-4">{error}</p>
-      <button onClick={load} className="bg-primary text-primary-foreground px-5 py-2 rounded-lg hover:bg-primary/90 text-sm font-medium">
-        {t('txnRetry')}
-      </button>
-    </div>
-  );
+  if (loading && !initialLoadComplete) return <SkeletonPage summaryCount={3} listCount={6} />;
 
   // Only sum transactions whose currency matches the user's preferred display
   // currency. Mixing USD + GBP amounts in a single total is misleading because
@@ -1112,6 +1103,9 @@ export default function TransactionsPage() {
       />
 
       {exportError && <div className="mb-4 bg-red-50 text-red-700 text-sm px-4 py-2 rounded-lg">{exportError}</div>}
+      {error && <div role="alert" className="mb-4 border border-red-200 bg-red-50 text-red-700 p-3 rounded-lg flex items-center justify-between gap-3">
+        <p>{error}</p><button type="button" onClick={load} className="underline shrink-0">{t('txnRetry')}</button>
+      </div>}
 
       {(supportsPlaid(user?.country) || hasLinkedPlaidTransactions) ? <div className={`mb-4 rounded-2xl border p-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between ${
         plaidSyncAccess ? 'bg-[#F7FBF7] border-green-200' : 'bg-amber-50 border-amber-200'
@@ -1655,7 +1649,7 @@ export default function TransactionsPage() {
       )}
 
       {/* ── Transaction list or empty state ────────────────────────────────── */}
-      {loading && txs.length === 0 ? (
+      {loading ? (
         // Gate on loading so the empty-state banner doesn't flash for the
         // one render cycle between initial mount and the first API response.
         // Regression QA caught this — "No transactions yet" appeared for
@@ -1664,7 +1658,7 @@ export default function TransactionsPage() {
           <p className="text-4xl mb-3">⏳</p>
           {t('txnLoadingList')}
         </div>
-      ) : txs.length > 0 ? (
+      ) : error ? <p className="py-6 text-gray-500">Adjust the filters or retry to load transactions.</p> : txs.length > 0 ? (
         // R44 (2026-05-01): group rows by date with a daily-total
         // header — closes the gap with Monarch's transactions page.
         // Rows already arrive sorted by timestamp desc from the API,

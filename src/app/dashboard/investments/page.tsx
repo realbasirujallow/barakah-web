@@ -32,6 +32,7 @@ interface Account {
 }
 
 interface Holding {
+  holdingType?: string | null;
   screenedAt?: number | null;
   currency?: string;
   id: number;
@@ -401,6 +402,10 @@ export default function InvestmentsPage() {
     allocationMap.set(label, (allocationMap.get(label) || 0) + value);
   };
   accounts.forEach(account => {
+    if (account.readOnly && account.holdings.length) {
+      account.holdings.forEach(holding => addAllocation(holding.holdingType || 'Unclassified holdings', holding.marketValue || 0));
+      return;
+    }
     const label = ACCOUNT_TYPES.find(type => type.value === account.accountType)?.labelKey;
     addAllocation(label ? t(label) : account.accountType || 'Brokerage', account.totalValue || 0);
   });
@@ -431,8 +436,14 @@ export default function InvestmentsPage() {
   const reviewValue = Math.max(0, combinedTotal - halalValue);
   const halalCoveragePct = combinedTotal > 0 ? (halalValue / combinedTotal) * 100 : 0;
   const hasInvestmentBalances = accounts.length > 0 || additiveAssets.length > 0 || combinedTotal > 0;
+  const positionValues = new Map<string, number>();
+  holdingRows.forEach(row => {
+    const name = row.symbol?.trim().toUpperCase() || row.id;
+    positionValues.set(name, (positionValues.get(name) ?? 0) + row.value);
+  });
+  const hasScreeningEvidence = holdingRows.some(row => row.halalState !== undefined);
   const largestPosition = [
-    ...holdingRows.map(row => ({ name: row.symbol || row.name, value: row.value })),
+    ...Array.from(positionValues, ([name, value]) => ({name, value})),
     ...additiveAssets.map(asset => ({
       name: asset.name,
       value: convertToUserCurrency(asset.value || 0, asset.currency, currency, fxRates),
@@ -454,11 +465,11 @@ export default function InvestmentsPage() {
     },
     {
       label: 'Halal coverage',
-      value: trackedHoldingValue > 0
+      value: !hasScreeningEvidence && hasInvestmentBalances ? 'Not verified' : trackedHoldingValue > 0
         ? `${formatCompactPct(halalCoveragePct)} screened halal`
         : hasInvestmentBalances ? 'Holdings not itemized' : 'No investment accounts',
-      tone: trackedHoldingValue === 0 ? 'slate' : reviewValue / trackedHoldingValue > 0.25 ? 'amber' : 'emerald',
-      note: trackedHoldingValue === 0
+      tone: !hasScreeningEvidence ? 'slate' : reviewValue / trackedHoldingValue > 0.25 ? 'amber' : 'emerald',
+      note: !hasScreeningEvidence ? 'No recent screening evidence. Review the holdings before relying on a halal percentage.' : trackedHoldingValue === 0
         ? hasInvestmentBalances
           ? 'Balances are tracked; sync or add holdings for halal coverage.'
           : 'Add an investment account to unlock screening coverage.'
