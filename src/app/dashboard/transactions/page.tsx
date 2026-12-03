@@ -25,6 +25,7 @@ import { prettifyDescription } from '../../../lib/prettifyDescription';
 import { MerchantLogo } from '../../../components/MerchantLogo';
 import { supportsPlaid } from '../../../lib/bankCoverage';
 import { EMPTY_TRANSACTION_FILTERS, transactionFilterParams, type TransactionFilters } from '../../../lib/transactionFilters';
+import { localDateKey, transactionDateKey, transactionDisplayDate } from '../../../lib/transactionDates';
 
 // ── Supported currencies ──────────────────────────────────────────────────────
 const CURRENCIES = [
@@ -253,10 +254,6 @@ export default function TransactionsPage() {
   // shown on the row. toISOString() returned UTC, which from US Eastern after
   // ~8pm rolled a transaction forward a day (off-by-one between list + edit).
   // Standard convention = the user's local date.
-  const localDateKey = (ts: number) => {
-    const d = new Date(ts);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  };
   const [form, setForm] = useState({
     type: 'expense', direction: 'outflow', category: 'food', amount: '', description: '', currency: preferredCurrency,
     date: localToday(),
@@ -670,7 +667,7 @@ export default function TransactionsPage() {
   const openEdit = (tx: Tx) => {
     setCurrencyEdited(true);
     setEditTx(tx);
-    const txDate = localDateKey(tx.timestamp);
+    const txDate = transactionDateKey(tx);
     setForm({ type: tx.type, direction: tx.direction || (tx.type === 'income' ? 'inflow' : tx.type === 'transfer' ? 'neutral' : 'outflow'), category: tx.category, amount: String(tx.amount), description: tx.description, currency: tx.currency || preferredCurrency || 'USD', date: txDate, tags: tx.tags || '', notes: tx.notes || '', frequency: (tx as Tx & { frequency?: string }).frequency || 'monthly', assetId: tx.assetId ? String(tx.assetId) : '', businessId: tx.businessId ? String(tx.businessId) : '', recurring: false });
     // BUG FIX: clear stale form error when editing a different transaction
     setFormError(null);
@@ -842,10 +839,7 @@ export default function TransactionsPage() {
   // (react-hooks/refs). txs + urlMonth are the real inputs; localDateKey is a
   // stable pure formatter, so it's intentionally not a dependency.
   useEffect(() => {
-    flatTxListRef.current = (urlMonth
-      ? txs.filter(t => localDateKey(t.timestamp).startsWith(urlMonth))
-      : txs
-    ).map(t => t.id);
+    flatTxListRef.current = txs.map(t => t.id);
   }, [txs, urlMonth]);
 
   const toggleSelectAll = () => {
@@ -885,6 +879,9 @@ export default function TransactionsPage() {
     setBulkDeleting(true);
     try {
       if (selectAllPages) {
+        if (searchDebounce || Object.values(advanced).some(Boolean) || filter === 'needs_review') {
+          throw new Error('Select explicit transactions when filters are active.');
+        }
         const typeParam = filter === 'all' ? undefined : filter;
         const result = await api.deleteAllTransactions(typeParam);
         toast(tFmt('txnDeletedCountFmt', [result?.deleted ?? count, noun]), 'success');
@@ -1636,7 +1633,7 @@ export default function TransactionsPage() {
               {selectAllPages ? tFmt('txnDeleteAllFmt', [totalElements]) : selectedIds.size > 0 ? tFmt('txnDeleteNFmt', [selectedIds.size]) : t('txnDelete')}
             </button>
           </div>
-          {allPageSelected && hasMorePages && !selectAllPages && !Object.values(advanced).some(Boolean) && filter !== 'needs_review' && (
+          {allPageSelected && hasMorePages && !selectAllPages && !searchDebounce && !Object.values(advanced).some(Boolean) && filter !== 'needs_review' && (
             <div className="bg-blue-50 border-t border-blue-100 px-3 py-2 flex items-center gap-2 text-sm text-blue-800">
               {/* 2026-06-08 (EDGE-PLURAL-TXN-1): pick singular variant
                   when count is exactly 1. */}
@@ -1685,11 +1682,11 @@ export default function TransactionsPage() {
           const byKey: Record<string, Group> = {};
           const monthFilteredTxs = txs;
           for (const t of monthFilteredTxs) {
-            const d = new Date(t.timestamp);
+            const d = transactionDisplayDate(t);
             // #6: bucket by the LOCAL calendar date so the group a row lands in
             // matches the date shown on the row + in the edit modal; render a
             // friendlier locale-formatted label below.
-            const key = localDateKey(t.timestamp);
+            const key = transactionDateKey(t);
             let g = byKey[key];
             if (!g) {
               const today = new Date();
@@ -1900,7 +1897,7 @@ export default function TransactionsPage() {
                     {colVis.category && tx.type !== 'transfer' && (
                       <>{categoryLabel(tx.category)} • </>
                     )}
-                    {new Date(tx.timestamp).toLocaleDateString(dateLocale)}
+                    {transactionDisplayDate(tx).toLocaleDateString(dateLocale)}
                     {tx.currency && tx.currency !== preferredCurrency && (
                       <span className="ms-1 text-xs bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded-md font-mono">{tx.currency}</span>
                     )}
@@ -2164,7 +2161,7 @@ export default function TransactionsPage() {
                     {t('txnFieldEffectiveDateHelper')}
                     {editTx?.originalDate != null && (
                       <span className="block mt-1 text-amber-800">
-                        {tFmt('txnFieldEffectiveDateOriginalFmt', [new Date(editTx.originalDate).toLocaleDateString(dateLocale)])}
+                        {tFmt('txnFieldEffectiveDateOriginalFmt', [transactionDisplayDate({...editTx, timestamp: editTx.originalDate}).toLocaleDateString(dateLocale)])}
                       </span>
                     )}
                   </div>

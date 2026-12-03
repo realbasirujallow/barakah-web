@@ -837,7 +837,7 @@ function ImportPageInner() {
                             return <div className="text-xs text-gray-500 mt-1 space-y-1">
                               <p>Balance checked: {balanceDate?.toLocaleString(dateLocale) ?? 'Not yet recorded'}</p>
                               <p>Transactions checked: {transactionDate?.toLocaleString(dateLocale) ?? 'Not yet recorded'}</p>
-                              <p>Latest imported activity: {safeDate(acct.latestTransactionAt)?.toLocaleDateString(dateLocale) ?? 'No bank transactions recorded'}</p>
+                              <p>Latest imported activity: {safeDate(acct.latestTransactionAt)?.toLocaleDateString(dateLocale, {timeZone: 'UTC'}) ?? 'No bank transactions recorded'}</p>
                               {!transactionDate && <p className="text-amber-700">Balance updates do not confirm transaction history is current.</p>}
                             </div>;
                           })()}

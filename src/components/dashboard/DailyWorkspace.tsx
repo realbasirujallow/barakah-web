@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowUp, ArrowDown, Settings2 } from 'lucide-react';
+import { transactionDisplayDate } from '../../lib/transactionDates';
 
 const BLOCKS = ['spending', 'budget', 'transactions', 'bills'] as const;
 type Block = typeof BLOCKS[number];
@@ -17,7 +18,7 @@ interface Props {
   fmt: (n: number) => string;
   spending?: {thisMonth: number; lastMonth: number} | null;
   budget?: {totalBudgeted: number; totalSpent: number; totalRemaining: number} | null;
-  transactions?: {id: number; description: string; timestamp: number}[];
+  transactions?: {id: number; description: string; timestamp: number; importSource?: string | null}[];
   bills?: {id: number; name: string; nextDueDate: number; linkedSource?: string}[];
 }
 
@@ -57,7 +58,7 @@ export function DailyWorkspace({userId, loading, fmt, spending, budget, transact
         {loading ? <p role="status" className="text-sm text-muted-foreground">Loading...</p> : <>
           {block === 'spending' && <><p className="font-semibold text-xl tabular-nums">{spending ? fmt(spending.thisMonth) : 'Unavailable'}</p><p className="text-xs text-muted-foreground">This month{spending ? ` · ${fmt(spending.lastMonth)} last month` : ''}</p><Link href="/dashboard/analytics" className="text-sm underline">View spending</Link></>}
           {block === 'budget' && <>{budget && budget.totalBudgeted > 0 ? <><p className="font-semibold text-xl tabular-nums">{fmt(budget.totalRemaining)}</p><p className="text-xs text-muted-foreground">Remaining · {fmt(budget.totalSpent)} spent</p></> : <p className="text-sm text-muted-foreground">No budget configured</p>}<Link href="/dashboard/budget" className="text-sm underline">Open budget</Link></>}
-          {block === 'transactions' && <><ul className="space-y-2 text-sm">{transactions.slice(0, 3).map(t => <li key={t.id}><Link href="/dashboard/transactions" className="block truncate">{t.description}</Link><span className="text-xs text-muted-foreground">{new Date(t.timestamp).toLocaleDateString()}</span></li>)}</ul>{transactions.length === 0 && <p className="text-sm text-muted-foreground">No recent activity</p>}<Link href="/dashboard/transactions" className="text-sm underline">Review transactions</Link></>}
+{block === 'transactions' && <><ul className="space-y-2 text-sm">{transactions.slice(0, 3).map(t => <li key={t.id}><Link href="/dashboard/transactions" className="block truncate">{t.description}</Link><span className="text-xs text-muted-foreground">{transactionDisplayDate(t).toLocaleDateString()}</span></li>)}</ul>{transactions.length === 0 && <p className="text-sm text-muted-foreground">No recent activity</p>}<Link href="/dashboard/transactions" className="text-sm underline">Review transactions</Link></>}
           {block === 'bills' && <><ul className="space-y-2 text-sm">{bills.filter(b => b.linkedSource !== 'subscription_detector').slice(0, 3).map(b => <li key={b.id}>{b.name}<span className="block text-xs text-muted-foreground">{b.nextDueDate ? new Date(b.nextDueDate).toLocaleDateString(undefined, {timeZone: 'UTC'}) : 'Date not provided'}</span></li>)}</ul>{bills.filter(b => b.linkedSource !== 'subscription_detector').length === 0 && <p className="text-sm text-muted-foreground">No confirmed upcoming bills</p>}<Link href="/dashboard/bills" className="text-sm underline">Review bills</Link></>}
         </>}
       </article>)}
